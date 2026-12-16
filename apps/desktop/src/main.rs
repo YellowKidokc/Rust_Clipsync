@@ -315,10 +315,11 @@ async fn run_ai(app: AppHandle, id: String, action: ollama::Action) -> Command<(
 #[tauri::command]
 async fn ai_chat(
     app: AppHandle,
+    request: String,
     messages: Vec<ai::Message>,
     include_clips: usize,
 ) -> Command<String> {
-    result(ai::chat(&app, messages, include_clips).await)
+    result(ai::chat(&app, request, messages, include_clips).await)
 }
 
 #[tauri::command]

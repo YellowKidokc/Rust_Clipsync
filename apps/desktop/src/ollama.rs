@@ -54,6 +54,7 @@ pub async fn chat(
     settings: &crate::Settings,
     messages: &[crate::ai::Message],
     json_mode: bool,
+    on_delta: &mut (dyn FnMut(&str) + Send),
 ) -> Result<String> {
     ensure!(
         !settings.model.trim().is_empty(),
@@ -84,24 +85,40 @@ pub async fn chat(
     let mut body = json!({
         "model": settings.model.trim(),
         "messages": messages,
-        "stream": false,
+        "stream": true,
         "options": {"num_predict": 2048}
     });
     if json_mode {
         body["format"] = json!("json");
     }
-    let reply = client
+    let mut response = client
         .post(generate_url.join("/api/chat")?)
         .json(&body)
         .send()
         .await
         .context("Could not reach local Ollama")?
         .error_for_status()
-        .context("Ollama rejected the request. Check that the model is installed")?
-        .json::<ChatReply>()
+        .context("Ollama rejected the request. Check that the model is installed")?;
+    // Newline-delimited JSON: one {"message":{"content":...},"done":bool} per line.
+    let mut buffer = Vec::<u8>::new();
+    let mut output = String::new();
+    while let Some(bytes) = response
+        .chunk()
         .await
-        .context("Invalid Ollama response")?;
-    let output = reply.message.content.trim().to_string();
+        .context("Ollama connection dropped")?
+    {
+        buffer.extend_from_slice(&bytes);
+        while let Some(pos) = buffer.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = buffer.drain(..=pos).collect();
+            if let Ok(reply) = serde_json::from_slice::<ChatReply>(&line) {
+                if !reply.message.content.is_empty() {
+                    on_delta(&reply.message.content);
+                    output.push_str(&reply.message.content);
+                }
+            }
+        }
+    }
+    let output = output.trim().to_string();
     ensure!(!output.is_empty(), "Ollama returned an empty result");
     Ok(output)
 }

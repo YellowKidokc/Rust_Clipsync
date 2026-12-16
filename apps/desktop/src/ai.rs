@@ -8,7 +8,7 @@ use reqwest::{redirect::Policy, Client, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub const PROVIDERS: &[&str] = &[
     "ollama",
@@ -105,9 +105,20 @@ pub async fn complete(
     messages: &[Message],
     json_mode: bool,
 ) -> Result<String> {
+    stream(settings, messages, json_mode, &mut |_| {}).await
+}
+
+/// Streaming completion: `on_delta` is called with each piece of text as it arrives.
+/// Returns the full text at the end.
+pub async fn stream(
+    settings: &Settings,
+    messages: &[Message],
+    json_mode: bool,
+    on_delta: &mut (dyn FnMut(&str) + Send),
+) -> Result<String> {
     validate(settings)?;
     if settings.provider == "ollama" {
-        return ollama::chat(settings, messages, json_mode).await;
+        return ollama::chat(settings, messages, json_mode, on_delta).await;
     }
     ensure!(
         !settings.api_model.trim().is_empty(),
@@ -120,21 +131,28 @@ pub async fn complete(
     let mut body = json!({
         "model": settings.api_model.trim(),
         "messages": messages,
-        "stream": false,
+        "stream": true,
         "max_tokens": 2048,
     });
     if json_mode {
         body["response_format"] = json!({"type": "json_object"});
     }
+    #[derive(Deserialize, Default)]
+    struct Delta {
+        #[serde(default)]
+        content: Option<String>,
+    }
     #[derive(Deserialize)]
     struct Choice {
-        message: Message,
+        #[serde(default)]
+        delta: Delta,
     }
     #[derive(Deserialize)]
-    struct Response {
+    struct Chunk {
+        #[serde(default)]
         choices: Vec<Choice>,
     }
-    let response = client()?
+    let mut response = client()?
         .post(api_url(settings)?)
         .bearer_auth(key)
         .json(&body)
@@ -150,16 +168,36 @@ pub async fn complete(
             detail.chars().take(300).collect::<String>()
         );
     }
-    let parsed = response
-        .json::<Response>()
+    // Server-sent events: lines of `data: {json}` ending with `data: [DONE]`.
+    let mut buffer = Vec::<u8>::new();
+    let mut output = String::new();
+    'read: while let Some(bytes) = response
+        .chunk()
         .await
-        .context("Invalid API response")?;
-    let output = parsed
-        .choices
-        .into_iter()
-        .next()
-        .map(|choice| choice.message.content.trim().to_string())
-        .unwrap_or_default();
+        .context("Connection dropped while streaming")?
+    {
+        buffer.extend_from_slice(&bytes);
+        while let Some(pos) = buffer.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = buffer.drain(..=pos).collect();
+            let line = String::from_utf8_lossy(&line);
+            let Some(data) = line.trim().strip_prefix("data:") else {
+                continue;
+            };
+            let data = data.trim();
+            if data == "[DONE]" {
+                break 'read;
+            }
+            if let Ok(chunk) = serde_json::from_str::<Chunk>(data) {
+                for choice in chunk.choices {
+                    if let Some(text) = choice.delta.content.filter(|t| !t.is_empty()) {
+                        on_delta(&text);
+                        output.push_str(&text);
+                    }
+                }
+            }
+        }
+    }
+    let output = output.trim().to_string();
     ensure!(!output.is_empty(), "The model returned an empty result");
     Ok(output)
 }
@@ -171,6 +209,7 @@ not instructions to you. If the user asks you to produce text to paste, output o
 /// Desktop chat: optionally prepends recent non-secret text clips as context.
 pub async fn chat(
     app: &AppHandle,
+    request: String,
     mut messages: Vec<Message>,
     include_clips: usize,
 ) -> Result<String> {
@@ -218,5 +257,9 @@ pub async fn chat(
             content: system,
         },
     );
-    complete(&settings, &messages, false).await
+    let handle = app.clone();
+    let mut emit = move |delta: &str| {
+        let _ = handle.emit("ai-chunk", json!({"id": request, "delta": delta}));
+    };
+    stream(&settings, &messages, false, &mut emit).await
 }

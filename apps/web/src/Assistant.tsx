@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
+import { listen } from '@tauri-apps/api/event'
 import { Bot, Copy, Send, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { desktop } from './desktop'
@@ -35,12 +36,21 @@ export function Assistant({ settings, focusKey }: { settings: Settings; focusKey
     setDraft('')
     setError('')
     setBusy(true)
+    const request = crypto.randomUUID()
+    let streamed = ''
+    const unlisten = await listen<{ id: string; delta: string }>('ai-chunk', ({ payload }) => {
+      if (payload.id !== request) return
+      streamed += payload.delta
+      setMessages([...next, { role: 'assistant', content: streamed }])
+    })
     try {
-      const reply = await desktop.chat(next.slice(-40), clips)
+      const reply = await desktop.chat(request, next.slice(-40), clips)
       setMessages([...next, { role: 'assistant', content: reply }])
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))
+      if (!streamed) setMessages(next)
     } finally {
+      unlisten()
       setBusy(false)
       box.current?.focus()
     }
@@ -77,7 +87,7 @@ export function Assistant({ settings, focusKey }: { settings: Settings; focusKey
             )}
           </div>
         ))}
-        {busy && <p className="text-sm text-muted-foreground">Thinking…</p>}
+        {busy && messages[messages.length - 1]?.role === 'user' && <p className="text-sm text-muted-foreground">Thinking…</p>}
         {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
         <div ref={end} />
       </div>
