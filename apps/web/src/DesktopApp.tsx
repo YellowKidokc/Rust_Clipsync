@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { Clipboard, File, Image, LockKeyhole, Pin, Search, Settings2 } from 'lucide-react'
+import { Bot, Clipboard, File, Image, LockKeyhole, Pin, Search, Settings2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ThemeProvider } from '@/components/ThemeProvider'
 import { cn } from '@/lib/utils'
 import { desktop } from './desktop'
-import type { Clip, Preview, Settings, Status, SyncStatus } from './desktop'
+import { Assistant } from './Assistant'
+import type { Clip, Preview, Provider, Settings, Status, SyncStatus } from './desktop'
 
 const popup = new URLSearchParams(location.search).has('popup')
 const clipIcons = { text: Clipboard, image: Image, file: File }
@@ -64,28 +65,81 @@ function SettingsForm({ initial, save }: { initial: Settings; save: (settings: S
       <section className="space-y-3 rounded-xl border bg-card p-5">
         <h2 className="text-lg font-semibold">AI</h2>
         <label className="block space-y-1 text-sm">
-          <span>Local Ollama URL</span>
-          <Input type="url" required value={settings.ollamaUrl} onChange={(event) => edit('ollamaUrl', event.target.value)} />
-        </label>
-        <label className="block space-y-1 text-sm">
-          <span>Installed model</span>
-          <Input value={settings.model} placeholder="e.g. llama3.2" maxLength={256}
-            onChange={(event) => edit('model', event.target.value)} />
-        </label>
-        <label className="block space-y-1 text-sm">
-          <span>Run</span>
-          <select className="h-9 w-full rounded-md border bg-background px-3" defaultValue="manual">
-            <option value="manual">Manual</option>
-            <option disabled>Every N minutes</option>
-            <option disabled>On every copy</option>
+          <span>Provider</span>
+          <select className="h-9 w-full rounded-md border bg-background px-3" value={settings.provider}
+            onChange={(event) => edit('provider', event.target.value as Provider)}>
+            <option value="deepseek">DeepSeek (API)</option>
+            <option value="ollama">Ollama (local, private)</option>
+            <option value="openai">OpenAI (API)</option>
+            <option value="openrouter">OpenRouter (API)</option>
+            <option value="groq">Groq (API)</option>
+            <option value="custom">Custom OpenAI-compatible API</option>
           </select>
         </label>
+        {settings.provider === 'ollama' ? (<>
+          <label className="block space-y-1 text-sm">
+            <span>Local Ollama URL</span>
+            <Input type="url" required value={settings.ollamaUrl} onChange={(event) => edit('ollamaUrl', event.target.value)} />
+          </label>
+          <label className="block space-y-1 text-sm">
+            <span>Installed model</span>
+            <Input value={settings.model} placeholder="e.g. llama3.2 or deepseek-r1" maxLength={256}
+              onChange={(event) => edit('model', event.target.value)} />
+          </label>
+        </>) : (<>
+          {settings.provider === 'custom' && (
+            <label className="block space-y-1 text-sm">
+              <span>API base URL (the part before /chat/completions)</span>
+              <Input type="url" required value={settings.apiBase} placeholder="https://example.com/v1"
+                onChange={(event) => edit('apiBase', event.target.value)} />
+            </label>
+          )}
+          <label className="block space-y-1 text-sm">
+            <span>Model</span>
+            <Input required value={settings.apiModel} maxLength={256} list="api-models"
+              placeholder={settings.provider === 'deepseek' ? 'deepseek-chat or deepseek-reasoner' : 'model name'}
+              onChange={(event) => edit('apiModel', event.target.value)} />
+            <datalist id="api-models">
+              <option value="deepseek-chat" /><option value="deepseek-reasoner" />
+            </datalist>
+          </label>
+          <ApiKeyField provider={settings.provider} />
+          <p className="text-xs text-muted-foreground">API providers receive the text you send them. Secret clips are never sent.</p>
+        </>)}
       </section>
       <div className="flex items-center gap-3">
         <Button disabled={saving}>Save settings</Button>
         {saved && <span role="status" className="text-sm text-muted-foreground">Settings saved</span>}
       </div>
     </form>
+  )
+}
+
+function ApiKeyField({ provider }: { provider: Provider }) {
+  const [key, setKey] = useState('')
+  const [stored, setStored] = useState<Record<string, boolean>>({})
+  const [message, setMessage] = useState('')
+  useEffect(() => { void desktop.aiKeyStatus().then(setStored).catch(() => {}) }, [])
+  async function store(value: string) {
+    setMessage('')
+    try {
+      await desktop.setAiKey(provider, value)
+      setStored(await desktop.aiKeyStatus())
+      setKey('')
+      setMessage(value ? 'Key saved to OS keychain' : 'Key removed')
+    } catch (reason) { setMessage(errorMessage(reason)) }
+  }
+  return (
+    <div className="space-y-1 text-sm">
+      <span>API key {stored[provider] ? '(saved)' : '(not set)'}</span>
+      <div className="flex gap-2">
+        <Input type="password" autoComplete="off" value={key} placeholder={stored[provider] ? '••••••••  (enter to replace)' : 'sk-…'}
+          onChange={(event) => setKey(event.target.value)} />
+        <Button type="button" variant="secondary" disabled={!key.trim()} onClick={() => void store(key)}>Save key</Button>
+        {stored[provider] && <Button type="button" variant="ghost" onClick={() => void store('')}>Remove</Button>}
+      </div>
+      {message && <p role="status" className="text-xs text-muted-foreground">{message}</p>}
+    </div>
   )
 }
 
@@ -189,7 +243,8 @@ function ClipPreview({ preview }: { preview: Preview | null }) {
 
 function DesktopContent() {
   const [status, setStatus] = useState<Status>()
-  const [view, setView] = useState<'history' | 'settings'>('history')
+  const [view, setView] = useState<'history' | 'assistant' | 'settings'>('history')
+  const [assistantFocus, setAssistantFocus] = useState(0)
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<{ query: string; clips: Clip[] }>()
   const clips = results?.query === query ? results.clips : []
@@ -212,6 +267,7 @@ function DesktopContent() {
       listen('vault-ready', refresh),
       listen('settings-changed', refresh),
       listen('capture-error', refresh),
+      listen('open-assistant', () => { setView('assistant'); setAssistantFocus((n) => n + 1) }),
     ]
     const dismissOnEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) {
@@ -345,6 +401,8 @@ function DesktopContent() {
           <nav aria-label="ClipSync" className="flex flex-1 flex-col gap-1 p-2">
             <Button className="justify-start" variant={view === 'history' ? 'default' : 'ghost'}
               onClick={() => { setError(''); setView('history') }}><Clipboard /> Clipboard</Button>
+            <Button className="justify-start" variant={view === 'assistant' ? 'default' : 'ghost'}
+              onClick={() => { setError(''); setView('assistant') }}><Bot /> Assistant</Button>
             <Button className="mt-auto justify-start" variant={view === 'settings' ? 'default' : 'ghost'}
               onClick={() => { setError(''); setView('settings') }}><Settings2 /> Settings</Button>
           </nav>
@@ -353,13 +411,15 @@ function DesktopContent() {
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         {(!popup || status.captureError || error) && (
           <header className="flex min-h-10 flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
-            {!popup && <h1 className="font-semibold">{view === 'history' ? 'Clipboard history' : 'Settings'}</h1>}
+            {!popup && <h1 className="font-semibold">{view === 'history' ? 'Clipboard history' : view === 'assistant' ? 'Assistant' : 'Settings'}</h1>}
             {error || status.captureError ? <p role="alert" className="text-sm text-red-400">{error || status.captureError}</p> : (
               <span className="text-xs text-muted-foreground">{status.settings.paused ? 'Capture paused' : 'Capturing locally'}</span>
             )}
           </header>
         )}
-        {view === 'settings' ? (
+        {view === 'assistant' && !popup ? (
+          <Assistant settings={status.settings} focusKey={assistantFocus} />
+        ) : view === 'settings' ? (
           <div className="overflow-auto p-4">
             <SettingsForm initial={status.settings} save={async (settings) => {
               setError('')

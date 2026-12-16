@@ -13,9 +13,17 @@ npm run tauri dev
 
 On first launch, create a vault passphrase. ClipSync derives its encryption key and saves the key in the OS keychain. **Settings** lets you pause capture, choose which clip types to save, and set the maximum clip size.
 
-## Local AI
+## AI assistant
 
-Run Ollama with an installed local model. In **Settings → AI**, enter the model name and leave the URL at `http://localhost:11434` for the default Ollama setup. Select a text clip and choose **Tag this** or **Summarize**. Secret clips are masked, excluded from search indexing and AI, and cleared from the clipboard after 30 seconds if they are still current.
+Press **Ctrl+Shift+Space** (or choose **Ask AI** from the tray menu) to open the Assistant. It can see your most recent text clips as context. You choose how many, and secret clips are never sent.
+
+In **Settings → AI**, choose a provider:
+
+- **DeepSeek**: paste an API key and use `deepseek-chat` or `deepseek-reasoner`.
+- **Ollama**: runs locally and keeps everything on your machine. Ollama cloud models are refused.
+- **OpenAI**, **OpenRouter**, **Groq**, or **Custom**: any OpenAI-compatible `/chat/completions` endpoint.
+
+API keys are stored in the OS keychain, never in `settings.json`. The **Tag this** and **Summarize** buttons use the same provider.
 
 ## Verify and build
 

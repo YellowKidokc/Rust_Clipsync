@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai;
 mod capture;
 mod ollama;
 mod platform;
@@ -32,7 +33,7 @@ type Command<T> = std::result::Result<T, String>;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
-struct Settings {
+pub struct Settings {
     text: bool,
     images: bool,
     files: bool,
@@ -40,6 +41,12 @@ struct Settings {
     max_bytes: usize,
     ollama_url: String,
     model: String,
+    /// "ollama" | "deepseek" | "openai" | "openrouter" | "groq" | "custom"
+    provider: String,
+    /// Only used by the "custom" provider (any OpenAI-compatible base URL).
+    api_base: String,
+    /// Model name for API providers, e.g. deepseek-chat or deepseek-reasoner.
+    api_model: String,
 }
 
 impl Default for Settings {
@@ -52,6 +59,9 @@ impl Default for Settings {
             max_bytes: 10 * 1024 * 1024,
             ollama_url: "http://localhost:11434".into(),
             model: String::new(),
+            provider: "ollama".into(),
+            api_base: String::new(),
+            api_model: "deepseek-chat".into(),
         }
     }
 }
@@ -281,6 +291,7 @@ fn save_settings(app: AppHandle, settings: Settings) -> Command<()> {
         );
         ollama::endpoint(&settings.ollama_url)?;
         ensure!(settings.model.len() <= 256, "Model name is too long");
+        ai::validate(&settings)?;
         let state = app.state::<Desktop>();
         let mut current = state.settings.lock().unwrap();
         write_atomic(
@@ -299,6 +310,38 @@ async fn run_ai(app: AppHandle, id: String, action: ollama::Action) -> Command<(
     result(ollama::run(&app, &id, action).await)?;
     let _ = app.emit("clips-changed", ());
     Ok(())
+}
+
+#[tauri::command]
+async fn ai_chat(
+    app: AppHandle,
+    messages: Vec<ai::Message>,
+    include_clips: usize,
+) -> Command<String> {
+    result(ai::chat(&app, messages, include_clips).await)
+}
+
+#[tauri::command]
+fn set_ai_key(provider: String, key: String) -> Command<()> {
+    result(ai::set_key(&provider, &key))
+}
+
+#[tauri::command]
+fn ai_key_status() -> std::collections::HashMap<String, bool> {
+    ai::PROVIDERS
+        .iter()
+        .filter(|provider| **provider != "ollama")
+        .map(|provider| (provider.to_string(), ai::has_key(provider)))
+        .collect()
+}
+
+fn show_assistant(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+    let _ = app.emit("open-assistant", ());
 }
 
 #[tauri::command]
@@ -345,8 +388,9 @@ fn setup(app: &mut tauri::App) -> Result<()> {
     });
 
     let open = MenuItem::with_id(app, "open", "Open ClipSync", true, None::<&str>)?;
+    let ask = MenuItem::with_id(app, "ask", "Ask AI  (Ctrl+Shift+Space)", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &ask, &quit])?;
     let raw_icon = image::load_from_memory(include_bytes!("../icons/icon.png"))?.into_rgba8();
     let (width, height) = raw_icon.dimensions();
     TrayIconBuilder::new()
@@ -364,6 +408,7 @@ fn setup(app: &mut tauri::App) -> Result<()> {
                     let _ = window.set_focus();
                 }
             }
+            "ask" => show_assistant(app),
             "quit" => app.exit(0),
             _ => {}
         })
@@ -388,6 +433,16 @@ fn setup(app: &mut tauri::App) -> Result<()> {
     {
         *app.state::<Desktop>().capture_status.lock().unwrap() =
             Some(format!("Could not register Ctrl+Shift+V: {error}"));
+    }
+    if let Err(error) = app
+        .global_shortcut()
+        .on_shortcut("Ctrl+Shift+Space", |app, _, event| {
+            if event.state == ShortcutState::Pressed {
+                show_assistant(app);
+            }
+        })
+    {
+        eprintln!("Could not register Ctrl+Shift+Space: {error}");
     }
     if let Err(error) = capture::start(app.handle()) {
         *app.state::<Desktop>().capture_status.lock().unwrap() = Some(error.to_string());
@@ -416,6 +471,9 @@ fn main() {
             copy,
             save_settings,
             run_ai,
+            ai_chat,
+            set_ai_key,
+            ai_key_status,
             dismiss,
             sync::sync_status,
             sync::configure_sync,
