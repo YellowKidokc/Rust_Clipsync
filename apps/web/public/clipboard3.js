@@ -47,7 +47,7 @@ function renderTabs(){
   const all=[...TABS,...categories.map(c=>[c.id,c.name,true])];
   document.getElementById('tabBar').innerHTML=all.map(([id,name,custom])=>`<button class="tab${tab===id?' active':''}" ${on('setTab',id)}${custom?` data-ctx="${id}" title="Right-click to remove"`:''}>${esc(name)}</button>`).join('')+`<button class="tab" ${on('addCategory')} style="color:var(--gold);font-size:11px" title="Add category">+</button>`;
 }
-function setTab(t){tab=t;pg=0;renderTabs();if(t==='links')loadBookmarks().then(()=>{if(tab==='links')render()});render()}
+function setTab(t){tab=t;pg=0;renderTabs();if(t==='links'||t==='prompts')syncCloud().then(()=>{if(tab===t)render()});if(t==='links')loadBookmarks().then(()=>{if(tab==='links')render()});render()}
 function addCategory(){const name=prompt('Category name:');if(!name||!name.trim())return;const id='cat_'+name.trim().toLowerCase().replace(/[^a-z0-9]+/g,'_');if(categories.some(c=>c.id===id)){toast('Exists');return}categories.push({id,name:name.trim()});LS.set('pof_categories',categories);setTab(id);toast('Added: '+name.trim())}
 function removeCategory(id){if(!confirm('Remove this category? (clips stay)'))return;categories=categories.filter(c=>c.id!==id);LS.set('pof_categories',categories);if(tab===id)tab='hotkeys';renderTabs();render();toast('Removed')}
 function newForTab(){if(tab==='prompts')openPromptForm();else if(tab==='links')openLinkForm();else openClipForm({slot:''})}
@@ -203,14 +203,14 @@ function renderPrompts(area){
       `<button class="hbtn" title="Save to a hotkey slot" ${on('promptToSlot',p.id)}>→ SLOT</button>`+
       (p.mine?`<button class="hbtn icon" title="Delete" ${on('deletePrompt',p.id)}>&#x1F5D1;</button>`:'')+'</div></div>'}
     return r+'</div>'}).join('')||'<div class="empty">No prompts match</div>';
-  area.innerHTML=h;setNav(1,1,list.length+' prompts');
+  area.innerHTML=h;setNav(1,1,list.length+' prompts'+(cloudOnline?' · cloud':''));
 }
 function openPrompt(id){promptOpen=promptOpen===id?null:id;promptEditing=false;render()}
 function findPrompt(id){return allPrompts().find(p=>p.id===id)}
 function copyPrompt(id){const ed=document.getElementById('promptEditor');copyText(ed?ed.value:findPrompt(id).template)}
-function savePromptEdit(id){const v=document.getElementById('promptEditor').value;const mine=myPrompts.find(p=>p.id===id);if(mine){mine.template=v;LS.set('pof_prompts',myPrompts)}else{promptEdits[id]=v;LS.set('pof_prompt_edits',promptEdits)}promptEditing=false;render();toast('Saved')}
+function savePromptEdit(id){const v=document.getElementById('promptEditor').value;const mine=myPrompts.find(p=>p.id===id);if(mine){mine.template=v;LS.set('pof_prompts',myPrompts);if(mine._cloud)cloud('/prompts/'+encodeURIComponent(mine._kid),{method:'PATCH',body:JSON.stringify({content:v})}).catch(()=>toast('Cloud save failed'))}else{promptEdits[id]=v;LS.set('pof_prompt_edits',promptEdits)}promptEditing=false;render();toast('Saved')}
 function resetPrompt(id){delete promptEdits[id];LS.set('pof_prompt_edits',promptEdits);render();toast('Reset to original')}
-function deletePrompt(id){if(!confirm('Delete this prompt?'))return;myPrompts=myPrompts.filter(p=>p.id!==id);LS.set('pof_prompts',myPrompts);chain=chain.filter(c=>c!==id);render();toast('Deleted')}
+function deletePrompt(id){if(!confirm('Delete this prompt?'))return;{const g=myPrompts.find(p=>p.id===id);if(g&&g._cloud)cloud('/items/'+encodeURIComponent(g._kid),{method:'DELETE'}).catch(()=>toast('Cloud delete failed'))}myPrompts=myPrompts.filter(p=>p.id!==id);LS.set('pof_prompts',myPrompts);chain=chain.filter(c=>c!==id);render();toast('Deleted')}
 function toggleChain(id){chain=chain.includes(id)?chain.filter(c=>c!==id):[...chain,id];render()}
 function copyChain(){const items=chain.map(findPrompt).filter(Boolean);copyText(items.map(c=>c.name).join(' → ')+'\n\n'+items.map((c,i)=>`--- Step ${i+1}: ${c.name} ---\n${c.template}`).join('\n\n'),'Chain copied')}
 function promptToSlot(id){const p=findPrompt(id);const map=slotMap();let free=1;while(free<=SLOT_MAX&&map.has(free))free++;openClipForm({slot:free<=SLOT_MAX?free:''});document.getElementById('mf_content').value=p.template;document.getElementById('mf_tags').value='prompt, '+p.catLabel.toLowerCase()}
@@ -220,7 +220,7 @@ function openPromptForm(){openForm('NEW PROMPT',[
   {key:'template',label:'Prompt template ({variables} highlight)',type:'textarea',placeholder:'Fix grammar and spelling. Return ONLY the corrected text.'}
 ],v=>{const name=v.name.trim(),template=v.template.trim();if(!name||!template){toast('Name and template required');return false}
   const p={id:gid('p_'),name,short:v.short.trim()||template.slice(0,60),template};myPrompts.push(p);LS.set('pof_prompts',myPrompts);
-  fetch(API+'/prompts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,content:template,category:'Mine',tags:[],description:p.short})}).catch(()=>{});
+  cloudNewPrompt(p);
   promptCat='mine';promptOpen=p.id;render();toast('Prompt saved')})}
 
 // ═══ HUB (folders + scripts, from Nerve Hub) ═══
@@ -267,7 +267,7 @@ function renderLinks(area){
   linkView=bookmarks.filter(b=>(linkCat==='all'||(b.category||'General')===linkCat)&&(!q||((b.title||'')+' '+(b.url||'')+' '+(b.tags||[]).join(' ')).toLowerCase().includes(q)));
   let h='<div class="chips">'+cats.map((c,i)=>`<button class="chip${linkCat===c?' on':''}" ${on('setLinkCat',c)}>${esc(c)}</button>`).join('')+'</div>';
   h+=linkView.map((b,i)=>`<div class="row" style="border-left-color:${LINK_COLORS[(b.category||'').toLowerCase()]||'#4a6fa5'}"><div class="row-head" ${on('openLink',i)}><div class="row-main"><div class="row-name">${esc(b.title)}</div><div class="row-sub">${esc(b.url)}</div></div></div><div class="card-tags" style="margin:4px 0">${(b.tags||[]).map(t=>`<span class="ctag">${esc(t)}</span>`).join('')}</div><div class="history-actions"><button class="hbtn copy" ${on('openLink',i)}>&#x1F517; OPEN</button><button class="hbtn" ${on('copyText',linkView[i].url,'URL copied')}>COPY</button><button class="hbtn icon" ${on('editLink',i)}>&#x270F;</button><button class="hbtn icon" ${on('deleteLink',i)}>&#x1F5D1;</button></div></div>`).join('')||'<div class="empty">No links yet — use + Link</div>';
-  area.innerHTML=h;setNav(1,1,linkView.length+' links');
+  area.innerHTML=h;setNav(1,1,linkView.length+' links'+(cloudOnline?' · cloud':''));
 }
 function linkCats(){return['all',...new Set(bookmarks.map(b=>b.category||'General'))]}
 function openLink(i){const u=linkView[i].url;if(/^https?:\/\//i.test(u))openExternal(u);else copyText(u,'Not a web link — copied')}
@@ -278,10 +278,10 @@ function openLinkForm(b){openForm(b?'EDIT LINK':'NEW LINK',[
   {key:'tags',label:'Tags (comma sep)',value:b?(b.tags||[]).join(', '):'',placeholder:'dashboard, api'}
 ],v=>{const title=v.title.trim(),url=v.url.trim();if(!title||!url){toast('Title and URL required');return false}
   const data={title,url,category:v.category.trim()||'General',tags:splitTags(v.tags),updated_at:new Date().toISOString()};
-  if(b){Object.assign(b,data);push(['PUT','/bookmarks/'+encodeURIComponent(b.id),b])}
-  else{const nb={id:gid('b_'),created_at:data.updated_at,...data};bookmarks.unshift(nb);push(['POST','/bookmarks',nb])}
+  if(b){Object.assign(b,data);saveLink(b,false)}
+  else{const nb={id:gid('b_'),created_at:data.updated_at,...data};bookmarks.unshift(nb);saveLink(nb,true)}
   render();toast(b?'Updated':'Saved')})}
-function deleteLink(i){const b=linkView[i];if(!confirm('Delete this link?'))return;bookmarks=bookmarks.filter(x=>x!==b);push(['DELETE','/bookmarks/'+encodeURIComponent(b.id)]);render();toast('Deleted')}
+function deleteLink(i){const b=linkView[i];if(!confirm('Delete this link?'))return;bookmarks=bookmarks.filter(x=>x!==b);dropLink(b);render();toast('Deleted')}
 
 // ═══ RESEARCH (Prophecy watchlist) ═══
 let researchView=[];
@@ -423,9 +423,32 @@ if(DESKTOP){
   TAURI.event.listen('clips-changed',async()=>{await load();if(tab==='hotkeys'||tab==='history'||tab.startsWith('cat_'))render()});
 }
 
+
+// ═══ CLOUD: links + prompts shared with the Kimi ClipSync app (clip.dlowehomelab.com) ═══
+// Best effort: if the server answers, its links and prompts show here and new ones go there.
+// If it doesn't, everything stays on this computer as before. Note: that server is not end-to-end encrypted.
+const CLOUD='https://clip.dlowehomelab.com/api';let cloudOnline=false;
+async function cloud(path,opts={}){const r=await fetch(CLOUD+path,{...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});if(!r.ok)throw new Error('Cloud '+r.status);const t=await r.text();return t?JSON.parse(t):null}
+const listOf=d=>Array.isArray(d)?d:(d&&(d.items||d.data||d.results||d.bookmarks||d.prompts))||[];
+const tagNames=t=>(Array.isArray(t)?t:[]).map(x=>typeof x==='string'?x:x&&x.name).filter(Boolean);
+const cloudLink=x=>({id:String(x.id),title:x.title||x.url||'Untitled',url:x.url||(x.metadata&&x.metadata.url)||x.source_url||x.content||'',category:x.category||(x.metadata&&x.metadata.category)||'Cloud',tags:tagNames(x.tags),_cloud:true});
+const cloudPrompt=x=>({id:'k_'+x.id,_kid:String(x.id),name:x.title||x.name||'Untitled',short:(x.description||x.content||'').replace(/\s+/g,' ').slice(0,60),template:x.content||x.template||'',_cloud:true});
+async function syncCloud(){try{const [b,p]=await Promise.all([cloud('/bookmarks'),cloud('/prompts')]);
+  bookmarks=[...listOf(b).map(cloudLink).filter(x=>x.url),...bookmarks.filter(x=>!x._cloud)];
+  myPrompts=[...listOf(p).map(cloudPrompt).filter(x=>x.template),...myPrompts.filter(x=>!x._cloud)];
+  cloudOnline=true;LS.set('pof_bookmarks',bookmarks);LS.set('pof_prompts',myPrompts)}catch{cloudOnline=false}}
+async function saveLink(b,isNew){
+  if(cloudOnline&&(isNew||b._cloud)){try{const body=JSON.stringify({type:'bookmark',title:b.title,url:b.url,content:b.url,tags:b.tags,category:b.category});
+      if(isNew){await cloud('/bookmarks',{method:'POST',body});bookmarks=bookmarks.filter(x=>x!==b);await syncCloud()}else await cloud('/items/'+encodeURIComponent(b.id),{method:'PATCH',body});
+      render();return}catch{toast('Cloud save failed — kept on this computer')}}
+  persist();if(!b._cloud)push([isNew?'POST':'PUT',isNew?'/bookmarks':'/bookmarks/'+encodeURIComponent(b.id),b]);
+}
+function dropLink(b){if(b._cloud)cloud('/items/'+encodeURIComponent(b.id),{method:'DELETE'}).catch(()=>toast('Cloud delete failed'));else push(['DELETE','/bookmarks/'+encodeURIComponent(b.id)]);persist()}
+async function cloudNewPrompt(p){if(!cloudOnline)return;try{await cloud('/prompts',{method:'POST',body:JSON.stringify({type:'prompt',title:p.name,content:p.template,description:p.short})});myPrompts=myPrompts.filter(x=>x!==p);await syncCloud();render()}catch{toast('Cloud save failed — kept on this computer')}}
+
 // ═══ INIT ═══
 function sig(){return clips.length+':'+(clips[0]?.id||'')+':'+clips.map(c=>c.slot||'').join('')}
-async function init(){renderTabs();render();restoreWindowPos();await load();loadBookmarks();render()}
+async function init(){renderTabs();render();restoreWindowPos();await load();await loadBookmarks();await syncCloud();render()}
 init();
 let lastSig=sig();
 setInterval(async()=>{await load();const s=sig();if(s!==lastSig&&(tab==='hotkeys'||tab==='history'||tab.startsWith('cat_'))&&!document.getElementById('modalBg').classList.contains('open'))render();lastSig=s},DESKTOP?5000:POLL_INTERVAL);
