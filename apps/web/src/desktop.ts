@@ -27,6 +27,16 @@ export interface Settings {
   maxBytes: number
   ollamaUrl: string
   model: string
+  provider: Provider
+  apiBase: string
+  apiModel: string
+}
+
+export type Provider = 'ollama' | 'deepseek' | 'openai' | 'openrouter' | 'groq' | 'custom'
+
+export interface ChatMessage {
+  role: 'user' | 'assistant'
+  content: string
 }
 
 export interface Status {
@@ -55,5 +65,8 @@ export const desktop = {
   remove: (id: string) => invoke<void>('remove', { id }),
   save: (settings: Settings) => invoke<void>('save_settings', { settings }),
   ai: (id: string, action: 'tag' | 'summarize') => invoke<void>('run_ai', { id, action }),
+  chat: (request: string, messages: ChatMessage[], includeClips: number) => invoke<string>('ai_chat', { request, messages, includeClips }),
+  setAiKey: (provider: Provider, key: string) => invoke<void>('set_ai_key', { provider, key }),
+  aiKeyStatus: () => invoke<Record<string, boolean>>('ai_key_status'),
   dismiss: () => invoke<void>('dismiss'),
 }

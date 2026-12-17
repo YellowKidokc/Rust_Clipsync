@@ -61,3 +61,25 @@ The ciphertext uses the [ClipSync v1 envelope](../crates/clip-crypto/FORMAT.md).
 The relay is an append-only event log in this phase. A delete hides the clip on devices and prevents older events from restoring it. Earlier ciphertext remains in R2. A new desktop replays that history to catch up.
 
 For a NAS token, apply all D1 migrations and pass `--archive` with the existing credentials file to the provisioning script. That token can download ciphertext for its account and the Worker rejects its uploads. See the [Synology setup](../apps/nas/README.md).
+
+## Phone app
+
+The relay also serves an installable phone app at its own URL (for example `https://your-relay.workers.dev/`). The phone decrypts clips locally with your sync key. Cloudflare only stores and forwards ciphertext.
+
+1. Build the app into `worker/public`, then deploy. From the repo root:
+
+   ```sh
+   npm run mobile:build
+   cd worker && npx wrangler deploy
+   ```
+
+2. Issue the phone its own device token from your existing credentials. Keep the files outside the repo:
+
+   ```sh
+   node scripts/provision.mjs /private/phone.json /private/phone.sql 1 /private/existing.json
+   npx wrangler d1 execute clipsync-relay --remote --file /private/phone.sql
+   ```
+
+3. On the phone, open the relay URL and enter the `syncKey` and the new device `token` from `phone.json`. Use **Add to Home Screen** to install the app.
+
+The phone keeps your newest clips (1,000 by default) plus pinned ones. It can copy clips, add the phone's clipboard as a new clip, and delete a clip on every device. It refuses to upload anything that looks like a password or key, matching the desktop's secret rules. Browsers can't send the relay's auth header on WebSockets, so the phone checks for changes every 15 seconds while open and whenever you return to it. `apps/mobile/test/` pins its codec to the Rust format. `cargo test` and `npm run mobile:test` both fail if the two drift.

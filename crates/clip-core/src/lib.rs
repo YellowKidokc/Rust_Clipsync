@@ -276,6 +276,25 @@ impl Store {
         self.save(&clip, fields)
     }
 
+    /// Replace a clip's tags (hotkey slots and categories live here as `slot:N` and `cat:id`).
+    pub fn set_tags(&mut self, id: &str, tags: Vec<String>) -> Result<()> {
+        let mut clip = self.get(id)?;
+        let mut unique = Vec::new();
+        for tag in tags {
+            if !unique.contains(&tag) {
+                unique.push(tag);
+            }
+        }
+        clip.item.tags = unique;
+        self.save(
+            &clip,
+            sync::Fields {
+                tags: true,
+                ..Default::default()
+            },
+        )
+    }
+
     fn prune(&mut self) -> Result<()> {
         let mut stmt = self.index.prepare(
             "SELECT id FROM items WHERE kept=0 ORDER BY created DESC,id DESC LIMIT -1 OFFSET 2000",

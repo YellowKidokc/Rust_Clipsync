@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai;
 mod capture;
 mod ollama;
 mod platform;
@@ -32,7 +33,7 @@ type Command<T> = std::result::Result<T, String>;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
-struct Settings {
+pub struct Settings {
     text: bool,
     images: bool,
     files: bool,
@@ -40,6 +41,12 @@ struct Settings {
     max_bytes: usize,
     ollama_url: String,
     model: String,
+    /// "ollama" | "deepseek" | "openai" | "openrouter" | "groq" | "custom"
+    provider: String,
+    /// Only used by the "custom" provider (any OpenAI-compatible base URL).
+    api_base: String,
+    /// Model name for API providers, e.g. deepseek-chat or deepseek-reasoner.
+    api_model: String,
 }
 
 impl Default for Settings {
@@ -52,6 +59,9 @@ impl Default for Settings {
             max_bytes: 10 * 1024 * 1024,
             ollama_url: "http://localhost:11434".into(),
             model: String::new(),
+            provider: "ollama".into(),
+            api_base: String::new(),
+            api_model: "deepseek-chat".into(),
         }
     }
 }
@@ -240,6 +250,95 @@ fn remove(app: AppHandle, id: String) -> Command<()> {
     Ok(())
 }
 
+#[derive(Serialize)]
+struct ClipboardItem {
+    #[serde(flatten)]
+    item: Item,
+    text: Option<String>,
+}
+
+const CLIPBOARD_TEXT_CHARS: usize = 20_000;
+
+fn valid_tags(tags: &[String]) -> Result<()> {
+    ensure!(tags.len() <= 64, "Too many tags");
+    ensure!(
+        tags.iter()
+            .all(|t| !t.trim().is_empty() && t.chars().count() <= 100),
+        "Tags must be 1-100 characters"
+    );
+    Ok(())
+}
+
+/// Recent clips with their text, for the Clipboard v3 window. Secret clips come back without text.
+#[tauri::command]
+async fn clipboard_items(app: AppHandle, limit: u32) -> Command<Vec<ClipboardItem>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        result(with_store(&app.state::<Desktop>(), |store| {
+            let items = store.list("", limit.clamp(1, 2000))?;
+            items
+                .into_iter()
+                .map(|item| {
+                    let text = if item.is_secret {
+                        None
+                    } else {
+                        match store.get(&item.id)?.content {
+                            Content::Text(text) => {
+                                Some(text.chars().take(CLIPBOARD_TEXT_CHARS).collect())
+                            }
+                            _ => None,
+                        }
+                    };
+                    Ok(ClipboardItem { item, text })
+                })
+                .collect()
+        }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+fn add_text(app: AppHandle, text: String, tags: Vec<String>, kept: bool) -> Command<Item> {
+    let item = result((|| {
+        ensure!(!text.trim().is_empty(), "Nothing to save");
+        ensure!(text.len() <= MAX_CLIP_BYTES, "Clip is too large");
+        valid_tags(&tags)?;
+        with_store(&app.state::<Desktop>(), |store| {
+            let item = store.add(Content::Text(text), Some("ClipSync".into()), false)?;
+            if !tags.is_empty() {
+                store.set_tags(&item.id, tags)?;
+            }
+            if kept {
+                store.set_kept(&item.id, true)?;
+            }
+            Ok(store.get(&item.id)?.item)
+        })
+    })())?;
+    let _ = app.emit("clips-changed", ());
+    Ok(item)
+}
+
+#[tauri::command]
+fn set_clip_tags(app: AppHandle, id: String, tags: Vec<String>) -> Command<()> {
+    result((|| {
+        valid_tags(&tags)?;
+        with_store(&app.state::<Desktop>(), |store| store.set_tags(&id, tags))
+    })())?;
+    let _ = app.emit("clips-changed", ());
+    Ok(())
+}
+
+fn show_clipboard(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("clipboard") {
+        if window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false) {
+            let _ = window.hide();
+        } else {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    }
+}
+
 #[tauri::command]
 async fn copy(window: WebviewWindow, id: String, paste: bool) -> Command<()> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -281,6 +380,7 @@ fn save_settings(app: AppHandle, settings: Settings) -> Command<()> {
         );
         ollama::endpoint(&settings.ollama_url)?;
         ensure!(settings.model.len() <= 256, "Model name is too long");
+        ai::validate(&settings)?;
         let state = app.state::<Desktop>();
         let mut current = state.settings.lock().unwrap();
         write_atomic(
@@ -299,6 +399,39 @@ async fn run_ai(app: AppHandle, id: String, action: ollama::Action) -> Command<(
     result(ollama::run(&app, &id, action).await)?;
     let _ = app.emit("clips-changed", ());
     Ok(())
+}
+
+#[tauri::command]
+async fn ai_chat(
+    app: AppHandle,
+    request: String,
+    messages: Vec<ai::Message>,
+    include_clips: usize,
+) -> Command<String> {
+    result(ai::chat(&app, request, messages, include_clips).await)
+}
+
+#[tauri::command]
+fn set_ai_key(provider: String, key: String) -> Command<()> {
+    result(ai::set_key(&provider, &key))
+}
+
+#[tauri::command]
+fn ai_key_status() -> std::collections::HashMap<String, bool> {
+    ai::PROVIDERS
+        .iter()
+        .filter(|provider| **provider != "ollama")
+        .map(|provider| (provider.to_string(), ai::has_key(provider)))
+        .collect()
+}
+
+fn show_assistant(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+    let _ = app.emit("open-assistant", ());
 }
 
 #[tauri::command]
@@ -345,8 +478,16 @@ fn setup(app: &mut tauri::App) -> Result<()> {
     });
 
     let open = MenuItem::with_id(app, "open", "Open ClipSync", true, None::<&str>)?;
+    let ask = MenuItem::with_id(app, "ask", "Ask AI  (Ctrl+Shift+Space)", true, None::<&str>)?;
+    let board = MenuItem::with_id(
+        app,
+        "clipboard",
+        "Clipboard  (Ctrl+Alt+V)",
+        true,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &board, &ask, &quit])?;
     let raw_icon = image::load_from_memory(include_bytes!("../icons/icon.png"))?.into_rgba8();
     let (width, height) = raw_icon.dimensions();
     TrayIconBuilder::new()
@@ -364,6 +505,8 @@ fn setup(app: &mut tauri::App) -> Result<()> {
                     let _ = window.set_focus();
                 }
             }
+            "ask" => show_assistant(app),
+            "clipboard" => show_clipboard(app),
             "quit" => app.exit(0),
             _ => {}
         })
@@ -388,6 +531,26 @@ fn setup(app: &mut tauri::App) -> Result<()> {
     {
         *app.state::<Desktop>().capture_status.lock().unwrap() =
             Some(format!("Could not register Ctrl+Shift+V: {error}"));
+    }
+    if let Err(error) = app
+        .global_shortcut()
+        .on_shortcut("Ctrl+Shift+Space", |app, _, event| {
+            if event.state == ShortcutState::Pressed {
+                show_assistant(app);
+            }
+        })
+    {
+        eprintln!("Could not register Ctrl+Shift+Space: {error}");
+    }
+    if let Err(error) = app
+        .global_shortcut()
+        .on_shortcut("Ctrl+Alt+V", |app, _, event| {
+            if event.state == ShortcutState::Pressed {
+                show_clipboard(app);
+            }
+        })
+    {
+        eprintln!("Could not register Ctrl+Alt+V: {error}");
     }
     if let Err(error) = capture::start(app.handle()) {
         *app.state::<Desktop>().capture_status.lock().unwrap() = Some(error.to_string());
@@ -416,6 +579,12 @@ fn main() {
             copy,
             save_settings,
             run_ai,
+            ai_chat,
+            clipboard_items,
+            add_text,
+            set_clip_tags,
+            set_ai_key,
+            ai_key_status,
             dismiss,
             sync::sync_status,
             sync::configure_sync,
