@@ -1,61 +1,3 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>POF 2828 — Clipboard</title>
-<!--
-  POF 2828 Clipboard v3 (unified)
-  One window for: 99 hotkey slots, clip history, prompt picker + chains,
-  hub (folders / scripts), research links, prophecy research, AI.
-
-  Talks to sync_server.py at http://localhost:3456/api when it is running.
-  When it is not, everything still works from this browser's local storage,
-  and changes made offline are sent to the server once it is back.
-  Prophecy data: put prophecy_watchlist_data.js in ./data/ next to this file.
--->
-<style>
-@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&display=swap');
-:root{--bg:#0a0c10;--pane:#111318;--card:#151720;--card-hover:#1a1d2a;--border:#222538;--border-sel:#3d4060;--text:#c0c4d0;--text2:#7a7d96;--bright:#eaecf2;--gold:#e8a912;--gold-dim:rgba(232,169,18,.12);--green:#2ecc8e;--green-dim:rgba(46,204,142,.10);--red:#d44;--red-dim:rgba(221,68,68,.08);--cyan:#4ac4d4;--cyan-dim:rgba(74,196,212,.08);--purple:#8070c8;--purple-dim:rgba(128,112,200,.1);--font:'DM Mono','Menlo',monospace;--radius:8px}
-::-webkit-scrollbar{width:5px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:#2a2d40;border-radius:3px}
-body{font-family:var(--font);font-size:11px;line-height:1.4;background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direction:column;overflow:hidden;max-width:380px;margin:0 auto}
-.topbar{display:flex;align-items:center;gap:6px;padding:5px 6px;background:var(--pane);border-bottom:1px solid var(--border);flex-shrink:0}.search-wrap{flex:1;position:relative}.search-input{width:100%;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:5px 8px 5px 24px;color:var(--text);font:inherit;outline:none;font-size:10px}.search-input:focus{border-color:var(--gold)}.search-input::placeholder{color:#2e2e3e}.search-icon{position:absolute;left:7px;top:50%;transform:translateY(-50%);color:#2e2e3e;font-size:11px;pointer-events:none}.brand{color:var(--gold);font-weight:500;font-size:9px;letter-spacing:1.5px;flex-shrink:0}.status-dot{width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 6px var(--green);flex-shrink:0}.status-dot.offline{background:var(--red);box-shadow:0 0 6px var(--red)}
-.tab-bar{display:flex;background:var(--pane);border-bottom:1px solid var(--border);flex-shrink:0;padding:0 2px}.tab{flex:1;padding:4px 0;text-align:center;background:none;border:none;border-bottom:2px solid transparent;color:var(--text2);font:inherit;cursor:pointer;font-size:8px;letter-spacing:.6px;text-transform:uppercase}.tab:hover{color:var(--text)}.tab.active{color:var(--cyan);border-bottom-color:var(--cyan)}
-.card-scroll{flex:1;overflow-y:auto;padding:4px}
-.slot-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}.slot-card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:6px;min-height:68px;display:flex;flex-direction:column;gap:5px;cursor:pointer;transition:background .1s}.slot-card:hover{background:var(--card-hover)}.slot-card.filled{border-color:rgba(232,169,18,.22)}.slot-head{display:flex;align-items:center;justify-content:space-between;gap:4px}.slot-num{color:var(--gold);font-size:9px;letter-spacing:1px}.slot-state{color:var(--text2);font-size:8px;text-transform:uppercase;letter-spacing:.8px}.slot-body{flex:1;display:flex;flex-direction:column;gap:2px;min-height:0}.slot-title{color:var(--bright);font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.slot-preview{color:var(--text2);font-size:8px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:22px}.slot-actions{display:flex;gap:4px}.slot-btn{flex:1;display:flex;align-items:center;justify-content:center;padding:4px 0;background:var(--bg);border:1px solid var(--border);border-radius:5px;color:var(--text2);font:inherit;cursor:pointer;font-size:8px;transition:all .1s}.slot-btn:hover{border-color:var(--gold);color:var(--gold)}.slot-btn.copy{color:var(--green);border-color:rgba(46,204,142,.2);background:var(--green-dim)}.slot-btn.copy:hover{background:rgba(46,204,142,.18)}.slot-btn.edit{max-width:32px}.slot-btn.clear{max-width:32px}
-.history-list{display:flex;flex-direction:column;gap:3px}.history-row{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:7px;display:flex;flex-direction:column;gap:5px;transition:all .1s}.history-row:hover{background:var(--card-hover);border-color:var(--border-sel)}.history-row.pinned-row{border-left:3px solid var(--gold)}.history-head{display:flex;align-items:flex-start;justify-content:space-between;gap:6px}.history-meta{min-width:0;flex:1}.history-title{color:var(--bright);font-size:10px;font-weight:500;line-height:1.35;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}.history-preview{color:var(--text);font-size:9px;line-height:1.45;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;margin-top:3px;opacity:.85}.history-side{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0}.history-time{color:#4e5062;font-size:8px;letter-spacing:.6px}.card-tags{display:flex;gap:3px;flex-wrap:wrap}.ctag{padding:1px 5px;border:1px solid rgba(74,196,212,.18);border-radius:3px;font-size:7px;letter-spacing:.3px;text-transform:uppercase;color:var(--cyan);background:var(--cyan-dim)}.ctag.slot{color:var(--gold);background:var(--gold-dim);border-color:rgba(232,169,18,.2)}.ctag.pin{color:var(--gold);background:var(--gold-dim);border-color:rgba(232,169,18,.2)}.history-actions{display:flex;gap:4px}.hbtn{display:flex;align-items:center;justify-content:center;padding:5px 8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text2);font:inherit;cursor:pointer;font-size:9px;transition:all .1s}.hbtn:hover{border-color:var(--gold);color:var(--gold)}.hbtn.copy{min-width:70px;color:var(--green);border-color:rgba(46,204,142,.2);background:var(--green-dim)}.hbtn.copy:hover{background:rgba(46,204,142,.18)}.hbtn.icon{width:30px;height:30px;padding:0;font-size:13px}.hbtn.icon.active{color:var(--gold)}
-.ai-panel{display:flex;flex-direction:column;gap:6px;padding:2px}.ai-status{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:8px;display:flex;align-items:center;gap:8px}.ai-status-dot{width:8px;height:8px;border-radius:50%;background:var(--green);flex-shrink:0}.ai-status-text{font-size:9px;color:var(--text2);letter-spacing:.5px}.ai-actions{display:grid;grid-template-columns:1fr 1fr;gap:4px}.ai-btn{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:10px 8px;cursor:pointer;transition:all .12s;text-align:left}.ai-btn:hover{background:var(--card-hover);border-color:var(--purple)}.ai-btn-title{font-size:9px;color:var(--purple);font-weight:500;letter-spacing:.5px;margin-bottom:3px}.ai-btn-desc{font-size:8px;color:var(--text2);line-height:1.3}.ai-chat{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:8px;flex:1;display:flex;flex-direction:column;gap:6px;min-height:0}.ai-messages{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:4px;min-height:60px}.ai-msg{padding:4px 6px;border-radius:5px;font-size:9px;line-height:1.4;max-width:90%}.ai-msg.user{background:var(--cyan-dim);color:var(--cyan);align-self:flex-end;border:1px solid rgba(74,196,212,.15)}.ai-msg.assistant{background:var(--purple-dim);color:var(--text);align-self:flex-start;border:1px solid rgba(128,112,200,.15)}.ai-msg.system{background:var(--gold-dim);color:var(--gold);align-self:center;font-size:8px;text-align:center}.ai-input-row{display:flex;gap:4px}.ai-input{flex:1;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px 8px;color:var(--text);font:inherit;font-size:10px;outline:none;resize:none;min-height:28px;max-height:80px}.ai-input:focus{border-color:var(--purple)}.ai-send{background:var(--purple);color:#fff;border:none;border-radius:6px;padding:6px 10px;font:inherit;font-size:9px;cursor:pointer;letter-spacing:.5px}.ai-send:hover{opacity:.85}.ai-send:disabled{opacity:.4;cursor:default}
-.tools-bar{display:flex;align-items:center;gap:4px;padding:4px 6px;background:var(--pane);border-top:1px solid var(--border);flex-shrink:0}.tbtn{padding:4px 8px;background:transparent;border:1px solid var(--border);border-radius:5px;color:var(--text2);font:inherit;cursor:pointer;font-size:11px;transition:all .1s;min-width:32px;text-align:center}.tbtn:hover{border-color:var(--gold);color:var(--gold)}.tbtn.on{color:var(--gold);background:var(--gold-dim);border-color:rgba(232,169,18,.3)}.tbtn.add{margin-left:auto;color:var(--gold);border-color:rgba(232,169,18,.3);background:var(--gold-dim);font-size:9px;padding:4px 10px}
-.files-bar{display:flex;align-items:center;gap:3px;padding:4px 6px;background:var(--pane);border-top:1px solid var(--border);flex-shrink:0}.fbtn{flex:1;display:flex;align-items:center;justify-content:center;gap:5px;padding:5px 4px;background:transparent;border:1px solid var(--border);border-radius:5px;color:var(--text2);font:inherit;cursor:pointer;font-size:9px;letter-spacing:.4px;transition:all .12s}.fbtn:hover{border-color:var(--cyan);color:var(--cyan);background:var(--cyan-dim)}.fbtn.active{border-color:var(--cyan);color:var(--cyan);background:var(--cyan-dim)}.fbtn-icon{font-size:13px}
-.files-panel{display:none;background:var(--bg);border-top:1px solid var(--border);flex-shrink:0;max-height:200px;overflow-y:auto}.files-panel.open{display:block}.fp-header{display:flex;align-items:center;justify-content:space-between;padding:6px 8px;background:var(--pane);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:1}.fp-title{font-size:9px;color:var(--cyan);letter-spacing:1px;text-transform:uppercase;font-weight:500}.fp-close{background:none;border:none;color:var(--text2);cursor:pointer;font-size:14px;padding:2px 4px}.fp-close:hover{color:var(--bright)}.fp-list{padding:4px}.fp-item{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:5px;cursor:pointer;transition:all .1s;font-size:10px;color:var(--text)}.fp-item:hover{background:var(--card-hover)}.fp-item-icon{font-size:12px;flex-shrink:0;width:18px;text-align:center}.fp-item-name{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fp-item-size{font-size:8px;color:var(--text2);flex-shrink:0}.fp-item-date{font-size:8px;color:#3a3d50;flex-shrink:0}.fp-empty{text-align:center;padding:16px 8px;color:#2a2d40;font-size:9px}.fp-loading{text-align:center;padding:16px 8px;color:var(--text2);font-size:9px}
-.nav-bar{display:flex;align-items:center;gap:4px;padding:5px 6px;background:var(--pane);border-top:1px solid var(--border);flex-shrink:0}.nbtn{width:40px;height:36px;background:transparent;border:1px solid var(--border);border-radius:6px;color:var(--text2);font:inherit;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:18px;transition:all .1s}.nbtn:hover{border-color:var(--gold);color:var(--gold)}.nav-info{flex:1;text-align:center;color:var(--text2);font-size:10px}.nav-info b{color:var(--gold)}
-.toast{position:fixed;bottom:60px;left:50%;transform:translateX(-50%) translateY(40px);background:var(--gold);color:#000;padding:3px 12px;border-radius:4px;font-weight:500;letter-spacing:1px;z-index:200;transition:transform .18s;pointer-events:none;font-size:9px}.toast.show{transform:translateX(-50%) translateY(0)}
-.modal-bg{display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:100;align-items:center;justify-content:center;padding:8px}.modal-bg.open{display:flex}.modal{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:12px;width:100%;max-width:340px;max-height:85vh;overflow-y:auto}.modal h2{font-weight:500;color:var(--gold);letter-spacing:2px;margin-bottom:8px;font-size:10px}.modal label{display:block;color:var(--text2);letter-spacing:1px;text-transform:uppercase;margin:6px 0 2px;font-size:8px}.modal input,.modal textarea,.modal select{width:100%;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:5px 8px;color:var(--text);font:inherit;outline:none;font-size:10px}.modal textarea{min-height:80px;resize:vertical}.modal input:focus,.modal textarea:focus{border-color:var(--gold)}.mrow{display:flex;gap:6px;margin-top:10px;justify-content:flex-end}.mbtn{padding:4px 12px;border-radius:6px;font:inherit;font-weight:500;cursor:pointer;border:1px solid var(--border);font-size:9px}.mbtn.save{background:var(--green);color:#000;border-color:var(--green)}.mbtn.cancel{background:transparent;color:var(--text2)}.empty{text-align:center;padding:30px 10px;color:#2a2d40;font-size:10px}
-.section-hdr{display:flex;align-items:center;gap:4px;margin:2px 0}.section-hdr .ctag{font-size:7px}
-body{max-width:420px}
-.tab-bar{overflow-x:auto;scrollbar-width:none}.tab-bar::-webkit-scrollbar{display:none}.tab{flex:0 0 auto;padding:5px 7px}
-.chips{display:flex;gap:3px;flex-wrap:wrap;margin:2px 0 5px}.chip{padding:3px 7px;border:1px solid var(--border);border-radius:4px;background:transparent;color:var(--text2);font:inherit;font-size:8px;letter-spacing:.8px;text-transform:uppercase;cursor:pointer}.chip.on{color:var(--bright);border-color:var(--border-sel);background:var(--card-hover)}
-.row{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:7px;margin-bottom:3px;border-left:3px solid var(--border)}.row:hover{background:var(--card-hover)}.row-head{display:flex;align-items:center;gap:6px;cursor:pointer}.row-main{flex:1;min-width:0}.row-name{font-size:10px;font-weight:500;color:var(--bright);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.row-sub{font-size:8px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}.row-badge{font-size:7px;letter-spacing:.8px;color:var(--text2);border:1px solid var(--border);border-radius:3px;padding:1px 4px;flex-shrink:0}
-.row-body{margin-top:6px;display:flex;flex-direction:column;gap:5px}.pre{white-space:pre-wrap;font:inherit;font-size:9px;line-height:1.55;color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:7px;max-height:220px;overflow:auto}.pre .v{color:var(--gold);background:var(--gold-dim);border-radius:2px;padding:0 2px}.pre .k{color:var(--cyan)}.edit-area{width:100%;min-height:140px;background:var(--bg);border:1px solid var(--purple);border-radius:6px;padding:7px;color:var(--text);font:inherit;font-size:9px;line-height:1.55;outline:none;resize:vertical}
-.chainbar{background:var(--green-dim);border:1px solid rgba(46,204,142,.25);border-radius:var(--radius);padding:6px;margin-bottom:5px;display:flex;flex-wrap:wrap;gap:4px;align-items:center}.chainbar .lbl{color:var(--green);font-size:8px;letter-spacing:1px;margin-right:2px}.citem{font-size:8px;color:var(--bright);background:var(--bg);border:1px solid var(--border);border-radius:3px;padding:2px 5px;cursor:pointer}.citem:hover{border-color:var(--red);color:var(--red)}.carrow{color:var(--green);font-size:8px}
-.note{color:var(--text2);font-size:8px;line-height:1.5;margin:2px 0 6px}.score{font-weight:500;font-size:10px;padding:2px 6px;border-radius:5px;border:1px solid var(--border);flex-shrink:0}.terms{display:flex;flex-wrap:wrap;gap:4px}.term{padding:4px 7px;background:var(--card);border:1px solid var(--border);border-radius:99px;font-size:9px;cursor:pointer}.term:hover{border-color:var(--gold);color:var(--gold)}
-</style></head><body>
-<div class="topbar"><div class="search-wrap"><span class="search-icon">&#x2315;</span><input class="search-input" id="searchInput" placeholder="Search (or type a slot number)..." autocomplete="off"></div><span class="status-dot" id="statusDot" title="sync_server.py"></span><span class="brand">POF 2828</span></div>
-<div class="tab-bar" id="tabBar"></div>
-<div class="card-scroll" id="cardArea"></div>
-<div class="tools-bar"><button class="tbtn" id="btnPin" onclick="togglePin()" title="Stay on top">&#x1F4CC;</button><button class="tbtn" onclick="saveWindowPos()" title="Save position">&#x1F4BE;</button><button class="tbtn" onclick="deduplicate()" title="Remove duplicates">&#x1F9F9;</button><button class="tbtn" onclick="exportData()" title="Export everything">&#x2B07;</button><button class="tbtn" onclick="document.getElementById('fileInput').click()" title="Import">&#x2B06;</button><button class="tbtn add" id="btnNew" onclick="newForTab()">+ New</button></div>
-<div class="files-bar">
-<button class="fbtn" data-folder="documents" onclick="toggleFiles('documents')"><span class="fbtn-icon">&#x1F4C4;</span>Docs</button>
-<button class="fbtn" data-folder="videos" onclick="toggleFiles('videos')"><span class="fbtn-icon">&#x1F3AC;</span>Video</button>
-<button class="fbtn" data-folder="music" onclick="toggleFiles('music')"><span class="fbtn-icon">&#x1F3B5;</span>Music</button>
-<button class="fbtn" data-folder="pictures" onclick="toggleFiles('pictures')"><span class="fbtn-icon">&#x1F5BC;</span>Pics</button>
-</div>
-<div class="files-panel" id="filesPanel"><div class="fp-header"><span class="fp-title" id="fpTitle">Documents</span><button class="fp-close" onclick="closeFiles()">&#x2715;</button></div><div class="fp-list" id="fpList"></div></div>
-<div class="nav-bar"><button class="nbtn" onclick="navPage(-1)">&#x25C0;</button><button class="nbtn" onclick="navPage(1)">&#x25B6;</button><span class="nav-info"><b id="pn">1</b>/<span id="pt">1</span> &middot; <span id="cc">0</span></span></div>
-<div class="modal-bg" id="modalBg" onclick="if(event.target===this)closeModal()"><div class="modal"><h2 id="modalTitle">NEW</h2><div id="modalFields"></div><div class="mrow"><button class="mbtn cancel" onclick="closeModal()">Cancel</button><button class="mbtn save" onclick="modalSave()">Save</button></div></div></div>
-<div class="toast" id="toast"></div><input type="file" id="fileInput" accept=".json" style="display:none" onchange="handleImport(event)">
-<script src="./data/prophecy_watchlist_data.js" onerror="void 0"></script>
-<script>
 'use strict';
 // ═══ CONFIG ═══
 const API='http://localhost:3456/api',SERVER=API.replace(/\/api$/,''),WINDOW_TITLE='POF 2828 \u2014 Clipboard';
@@ -82,7 +24,7 @@ async function api(path,opts){const r=await fetch(API+path,opts);if(!r.ok)throw 
 async function send([method,path,body]){await api(path,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined})}
 async function push(op){persist();if(!pending.length){try{await send(op);return}catch{}}pending.push(op);LS.set('pof_pending',pending)}
 async function flush(){while(pending.length){await send(pending[0]);pending.shift();LS.set('pof_pending',pending)}}
-const cCreate=c=>push(['POST','/clips',c]),cSave=c=>push(['PUT','/clips/'+encodeURIComponent(c.id),c]),cDel=id=>push(['DELETE','/clips/'+encodeURIComponent(id)]);
+let cCreate=c=>push(['POST','/clips',c]),cSave=c=>push(['PUT','/clips/'+encodeURIComponent(c.id),c]),cDel=id=>push(['DELETE','/clips/'+encodeURIComponent(id)]);
 async function load(){
   try{await flush();const r=await api('/clips?limit=2000');const d=await r.json();if(Array.isArray(d)){clips=d;persist()}serverOnline=true}
   catch{serverOnline=false}
@@ -103,7 +45,7 @@ function copyIdx(i){if(clips[i])copyText(clips[i].content||'')}
 // ═══ TABS ═══
 function renderTabs(){
   const all=[...TABS,...categories.map(c=>[c.id,c.name,true])];
-  document.getElementById('tabBar').innerHTML=all.map(([id,name,custom])=>`<button class="tab${tab===id?' active':''}" onclick="setTab('${id}')"${custom?` oncontextmenu="event.preventDefault();removeCategory('${id}')" title="Right-click to remove"`:''}>${esc(name)}</button>`).join('')+'<button class="tab" onclick="addCategory()" style="color:var(--gold);font-size:11px" title="Add category">+</button>';
+  document.getElementById('tabBar').innerHTML=all.map(([id,name,custom])=>`<button class="tab${tab===id?' active':''}" ${on('setTab',id)}${custom?` data-ctx="${id}" title="Right-click to remove"`:''}>${esc(name)}</button>`).join('')+`<button class="tab" ${on('addCategory')} style="color:var(--gold);font-size:11px" title="Add category">+</button>`;
 }
 function setTab(t){tab=t;pg=0;renderTabs();if(t==='links')loadBookmarks().then(()=>{if(tab==='links')render()});render()}
 function addCategory(){const name=prompt('Category name:');if(!name||!name.trim())return;const id='cat_'+name.trim().toLowerCase().replace(/[^a-z0-9]+/g,'_');if(categories.some(c=>c.id===id)){toast('Exists');return}categories.push({id,name:name.trim()});LS.set('pof_categories',categories);setTab(id);toast('Added: '+name.trim())}
@@ -137,8 +79,8 @@ function renderHotkeys(area){
   const page=nums.slice(pg*SLOT_PAGE,(pg+1)*SLOT_PAGE);
   let h='<div class="slot-grid">';
   for(const n of page){const idx=map.get(n);
-    if(idx!=null){const c=clips[idx];h+=`<div class="slot-card filled" onclick="copyIdx(${idx})"><div class="slot-head"><span class="slot-num">SLOT ${n}</span><span class="slot-state">ready</span></div><div class="slot-body"><div class="slot-title">${clipTitle(c,30)}</div><div class="slot-preview">${clipPreview(c,70)}</div></div><div class="slot-actions"><button class="slot-btn copy" onclick="event.stopPropagation();copyIdx(${idx})">COPY</button><button class="slot-btn edit" onclick="event.stopPropagation();openClipForm(${idx})">&#x270F;</button><button class="slot-btn clear" onclick="event.stopPropagation();clearSlot(${idx})">&#xD7;</button></div></div>`}
-    else h+=`<div class="slot-card"><div class="slot-head"><span class="slot-num">SLOT ${n}</span><span class="slot-state" style="color:#2a2d40">&mdash;</span></div><div class="slot-body"><div class="slot-preview" style="color:#2a2d40">Empty slot</div></div><div class="slot-actions"><button class="slot-btn" onclick="openClipForm({slot:${n}})">+ SAVE</button></div></div>`}
+    if(idx!=null){const c=clips[idx];h+=`<div class="slot-card filled" ${on('copyIdx',idx)}><div class="slot-head"><span class="slot-num">SLOT ${n}</span><span class="slot-state">ready</span></div><div class="slot-body"><div class="slot-title">${clipTitle(c,30)}</div><div class="slot-preview">${clipPreview(c,70)}</div></div><div class="slot-actions"><button class="slot-btn copy" ${on('copyIdx',idx)}>COPY</button><button class="slot-btn edit" ${on('openClipForm',idx)}>&#x270F;</button><button class="slot-btn clear" ${on('clearSlot',idx)}>&#xD7;</button></div></div>`}
+    else h+=`<div class="slot-card"><div class="slot-head"><span class="slot-num">SLOT ${n}</span><span class="slot-state" style="color:#2a2d40">&mdash;</span></div><div class="slot-body"><div class="slot-preview" style="color:#2a2d40">Empty slot</div></div><div class="slot-actions"><button class="slot-btn" ${on('newInSlot',n)}>+ SAVE</button></div></div>`}
   area.innerHTML=page.length?h+'</div>':'<div class="empty">No slot matches</div>';
   setNav(pg+1,tp,map.size+'/'+SLOT_MAX+' slots');
 }
@@ -157,7 +99,7 @@ function renderHistory(area,list){
   area.innerHTML=h+'</div>';
 }
 function historyRow(c,isPinned){const idx=clips.indexOf(c);const tags=(c.tags||[]).slice(0,3).map(t=>`<span class="ctag">${esc(t)}</span>`).join('');const slotTag=c.slot?`<span class="ctag slot">S${esc(c.slot)}</span>`:'';
-  return`<div class="history-row${isPinned?' pinned-row':''}" ondblclick="copyIdx(${idx})"><div class="history-head"><div class="history-meta"><div class="history-title">${clipTitle(c,70)}</div><div class="history-preview">${clipPreview(c,220)}</div></div><div class="history-side"><div class="history-time">${formatTs(c.created_at||c.ts)}</div><div class="card-tags">${slotTag}${tags}</div></div></div><div class="history-actions"><button class="hbtn copy" onclick="copyIdx(${idx})">&#x1F4CB; COPY</button><button class="hbtn icon${c.pinned?' active':''}" onclick="togglePinClip(${idx})" title="Pin">${c.pinned?'\u2605':'\u2606'}</button><button class="hbtn icon" onclick="openClipForm(${idx})" title="Edit">&#x270F;</button><button class="hbtn icon" onclick="addToCategory(${idx})" title="Folder">&#x1F4C1;</button><button class="hbtn icon" onclick="delClip(${idx})" title="Delete">&#x1F5D1;</button></div></div>`}
+  return`<div class="history-row${isPinned?' pinned-row':''}" data-dbl="${idx}"><div class="history-head"><div class="history-meta"><div class="history-title">${clipTitle(c,70)}</div><div class="history-preview">${clipPreview(c,220)}</div></div><div class="history-side"><div class="history-time">${formatTs(c.created_at||c.ts)}</div><div class="card-tags">${slotTag}${tags}</div></div></div><div class="history-actions"><button class="hbtn copy" ${on('copyIdx',idx)}>&#x1F4CB; COPY</button><button class="hbtn icon${c.pinned?' active':''}" ${on('togglePinClip',idx)} title="Pin">${c.pinned?'\u2605':'\u2606'}</button><button class="hbtn icon" ${on('openClipForm',idx)} title="Edit">&#x270F;</button><button class="hbtn icon" ${on('addToCategory',idx)} title="Folder">&#x1F4C1;</button><button class="hbtn icon" ${on('delClip',idx)} title="Delete">&#x1F5D1;</button></div></div>`}
 function togglePinClip(i){clips[i].pinned=!clips[i].pinned;cSave(clips[i]);render();toast(clips[i].pinned?'Pinned':'Unpinned')}
 function delClip(i){if(!confirm('Delete?'))return;const id=clips[i].id;clips.splice(i,1);cDel(id);render();toast('Deleted')}
 function addToCategory(i){if(!categories.length){toast('Add a category with + first');return}const pick=prompt('Category ('+categories.map(c=>c.name).join(', ')+'):');if(!pick)return;const p=pick.trim().toLowerCase();const cat=categories.find(c=>c.name.toLowerCase()===p||c.id===p);if(!cat){toast('Not found');return}const c=clips[i];c.categories=c.categories||[];if(!c.categories.includes(cat.id))c.categories.push(cat.id);cSave(c);render();toast('Added to '+cat.name)}
@@ -250,16 +192,16 @@ function renderPrompts(area){
   const cats=[[null,'ALL'],...Object.entries(PROMPT_CATS).map(([k,v])=>[k,v.label]),...(myPrompts.length?[['mine','MINE']]:[])];
   let h='';
   if(chain.length){const items=chain.map(id=>all.find(p=>p.id===id)).filter(Boolean);
-    h+=`<div class="chainbar"><span class="lbl">&#x26A1; CHAIN</span>${items.map((p,i)=>(i?'<span class="carrow">→</span>':'')+`<span class="citem" title="Remove" onclick="toggleChain('${p.id}')">${esc(p.name)}</span>`).join('')}<button class="slot-btn copy" style="flex:0 0 auto;padding:3px 8px" onclick="copyChain()">COPY</button><button class="slot-btn" style="flex:0 0 auto;padding:3px 8px" onclick="chain=[];render()">CLEAR</button></div>`}
-  h+='<div class="chips">'+cats.map(([k,l])=>`<button class="chip${promptCat===k?' on':''}" onclick="promptCat=${k?`'${k}'`:'null'};render()">${l}</button>`).join('')+'</div>';
+    h+=`<div class="chainbar"><span class="lbl">&#x26A1; CHAIN</span>${items.map((p,i)=>(i?'<span class="carrow">→</span>':'')+`<span class="citem" title="Remove" ${on('toggleChain',p.id)}>${esc(p.name)}</span>`).join('')}<button class="slot-btn copy" style="flex:0 0 auto;padding:3px 8px" ${on('copyChain')}>COPY</button><button class="slot-btn" style="flex:0 0 auto;padding:3px 8px" ${on('clearChain')}>CLEAR</button></div>`}
+  h+='<div class="chips">'+cats.map(([k,l])=>`<button class="chip${promptCat===k?' on':''}" ${on('setPromptCat',k)}>${l}</button>`).join('')+'</div>';
   h+=list.map(p=>{const open=promptOpen===p.id,inChain=chain.includes(p.id);
-    let r=`<div class="row" style="border-left-color:${p.color}"><div class="row-head" onclick="openPrompt('${p.id}')"><div class="row-main"><div class="row-name" style="color:${p.color}">${esc(p.name)}</div><div class="row-sub">${esc(p.short)}</div></div><span class="row-badge">${esc(p.catLabel)}</span><button class="hbtn icon${inChain?' active':''}" style="width:24px;height:24px;font-size:11px" title="Add to chain" onclick="event.stopPropagation();toggleChain('${p.id}')">${inChain?'✓':'+'}</button></div>`;
+    let r=`<div class="row" style="border-left-color:${p.color}"><div class="row-head" ${on('openPrompt',p.id)}><div class="row-main"><div class="row-name" style="color:${p.color}">${esc(p.name)}</div><div class="row-sub">${esc(p.short)}</div></div><span class="row-badge">${esc(p.catLabel)}</span><button class="hbtn icon${inChain?' active':''}" style="width:24px;height:24px;font-size:11px" title="Add to chain" ${on('toggleChain',p.id)}>${inChain?'✓':'+'}</button></div>`;
     if(open){r+='<div class="row-body">'+(promptEditing?`<textarea class="edit-area" id="promptEditor">${esc(p.template)}</textarea>`:`<div class="pre">${hl(p.template)}</div>`)+'<div class="history-actions">'+
-      `<button class="hbtn copy" onclick="copyPrompt('${p.id}')">&#x1F4CB; COPY</button>`+
-      (promptEditing?`<button class="hbtn" onclick="savePromptEdit('${p.id}')">SAVE</button><button class="hbtn" onclick="promptEditing=false;render()">CANCEL</button>`:`<button class="hbtn" onclick="promptEditing=true;render()">EDIT</button>`)+
-      (!p.mine&&promptEdits[p.id]!=null&&!promptEditing?`<button class="hbtn" onclick="resetPrompt('${p.id}')">RESET</button>`:'')+
-      `<button class="hbtn" title="Save to a hotkey slot" onclick="promptToSlot('${p.id}')">→ SLOT</button>`+
-      (p.mine?`<button class="hbtn icon" title="Delete" onclick="deletePrompt('${p.id}')">&#x1F5D1;</button>`:'')+'</div></div>'}
+      `<button class="hbtn copy" ${on('copyPrompt',p.id)}>&#x1F4CB; COPY</button>`+
+      (promptEditing?`<button class="hbtn" ${on('savePromptEdit',p.id)}>SAVE</button><button class="hbtn" ${on('setPromptEditing',false)}>CANCEL</button>`:`<button class="hbtn" ${on('setPromptEditing',true)}>EDIT</button>`)+
+      (!p.mine&&promptEdits[p.id]!=null&&!promptEditing?`<button class="hbtn" ${on('resetPrompt',p.id)}>RESET</button>`:'')+
+      `<button class="hbtn" title="Save to a hotkey slot" ${on('promptToSlot',p.id)}>→ SLOT</button>`+
+      (p.mine?`<button class="hbtn icon" title="Delete" ${on('deletePrompt',p.id)}>&#x1F5D1;</button>`:'')+'</div></div>'}
     return r+'</div>'}).join('')||'<div class="empty">No prompts match</div>';
   area.innerHTML=h;setNav(1,1,list.length+' prompts');
 }
@@ -309,9 +251,9 @@ let hubItems=[];
 function renderHub(area){
   const q=search.toLowerCase(),src=hubMode==='scripts'?HUB_SCRIPTS:HUB_FOLDERS;
   hubItems=src.filter(i=>!q||(i.name+' '+i.path+' '+(i.desc||'')).toLowerCase().includes(q));
-  let h='<div class="chips">'+[['scripts','Scripts'],['folders','Folders']].map(([k,l])=>`<button class="chip${hubMode===k?' on':''}" onclick="hubMode='${k}';render()">${l}</button>`).join('')+'</div>';
+  let h='<div class="chips">'+[['scripts','Scripts'],['folders','Folders']].map(([k,l])=>`<button class="chip${hubMode===k?' on':''}" ${on('setHubMode',k)}>${l}</button>`).join('')+'</div>';
   h+='<div class="note">Open needs sync_server.py running; otherwise the path is copied.</div>';
-  h+=hubItems.map((it,i)=>`<div class="row" style="border-left-color:${hubMode==='scripts'?'var(--gold)':'var(--purple)'}"><div class="row-head" onclick="openPath(hubItems[${i}].path)"><span>${hubMode==='scripts'?'&#x2699;&#xFE0F;':'&#x1F4C1;'}</span><div class="row-main"><div class="row-name">${esc(it.name)}</div><div class="row-sub">${esc(it.desc||it.path)}</div></div><button class="hbtn" style="padding:3px 6px;font-size:8px" onclick="event.stopPropagation();copyText(hubItems[${i}].path,'Path copied')">PATH</button></div></div>`).join('')||'<div class="empty">No matches</div>';
+  h+=hubItems.map((it,i)=>`<div class="row" style="border-left-color:${hubMode==='scripts'?'var(--gold)':'var(--purple)'}"><div class="row-head" ${on('openPath',it.path)}><span>${hubMode==='scripts'?'&#x2699;&#xFE0F;':'&#x1F4C1;'}</span><div class="row-main"><div class="row-name">${esc(it.name)}</div><div class="row-sub">${esc(it.desc||it.path)}</div></div><button class="hbtn" style="padding:3px 6px;font-size:8px" ${on('copyText',it.path,'Path copied')}>PATH</button></div></div>`).join('')||'<div class="empty">No matches</div>';
   area.innerHTML=h;setNav(1,1,hubItems.length+' '+hubMode);
 }
 function openPath(path){fetch(API+'/files/open',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path})}).then(r=>{if(r.ok)toast('Opened');else throw 0}).catch(()=>copyText(path,'Path copied'))}
@@ -323,12 +265,12 @@ function renderLinks(area){
   const q=search.toLowerCase(),cats=['all',...new Set(bookmarks.map(b=>b.category||'General'))];
   if(!cats.includes(linkCat))linkCat='all';
   linkView=bookmarks.filter(b=>(linkCat==='all'||(b.category||'General')===linkCat)&&(!q||((b.title||'')+' '+(b.url||'')+' '+(b.tags||[]).join(' ')).toLowerCase().includes(q)));
-  let h='<div class="chips">'+cats.map((c,i)=>`<button class="chip${linkCat===c?' on':''}" onclick="linkCat=${i?`linkCats()[${i}]`:"'all'"};render()">${esc(c)}</button>`).join('')+'</div>';
-  h+=linkView.map((b,i)=>`<div class="row" style="border-left-color:${LINK_COLORS[(b.category||'').toLowerCase()]||'#4a6fa5'}"><div class="row-head" onclick="openLink(${i})"><div class="row-main"><div class="row-name">${esc(b.title)}</div><div class="row-sub">${esc(b.url)}</div></div></div><div class="card-tags" style="margin:4px 0">${(b.tags||[]).map(t=>`<span class="ctag">${esc(t)}</span>`).join('')}</div><div class="history-actions"><button class="hbtn copy" onclick="openLink(${i})">&#x1F517; OPEN</button><button class="hbtn" onclick="copyText(linkView[${i}].url,'URL copied')">COPY</button><button class="hbtn icon" onclick="openLinkForm(linkView[${i}])">&#x270F;</button><button class="hbtn icon" onclick="deleteLink(${i})">&#x1F5D1;</button></div></div>`).join('')||'<div class="empty">No links yet — use + Link</div>';
+  let h='<div class="chips">'+cats.map((c,i)=>`<button class="chip${linkCat===c?' on':''}" ${on('setLinkCat',c)}>${esc(c)}</button>`).join('')+'</div>';
+  h+=linkView.map((b,i)=>`<div class="row" style="border-left-color:${LINK_COLORS[(b.category||'').toLowerCase()]||'#4a6fa5'}"><div class="row-head" ${on('openLink',i)}><div class="row-main"><div class="row-name">${esc(b.title)}</div><div class="row-sub">${esc(b.url)}</div></div></div><div class="card-tags" style="margin:4px 0">${(b.tags||[]).map(t=>`<span class="ctag">${esc(t)}</span>`).join('')}</div><div class="history-actions"><button class="hbtn copy" ${on('openLink',i)}>&#x1F517; OPEN</button><button class="hbtn" ${on('copyText',linkView[i].url,'URL copied')}>COPY</button><button class="hbtn icon" ${on('editLink',i)}>&#x270F;</button><button class="hbtn icon" ${on('deleteLink',i)}>&#x1F5D1;</button></div></div>`).join('')||'<div class="empty">No links yet — use + Link</div>';
   area.innerHTML=h;setNav(1,1,linkView.length+' links');
 }
 function linkCats(){return['all',...new Set(bookmarks.map(b=>b.category||'General'))]}
-function openLink(i){const u=linkView[i].url;if(/^https?:\/\//i.test(u))window.open(u,'_blank','noopener');else copyText(u,'Not a web link — copied')}
+function openLink(i){const u=linkView[i].url;if(/^https?:\/\//i.test(u))openExternal(u);else copyText(u,'Not a web link — copied')}
 function openLinkForm(b){openForm(b?'EDIT LINK':'NEW LINK',[
   {key:'title',label:'Title',value:b?b.title:'',placeholder:'Theophysics Dashboard'},
   {key:'url',label:'URL',type:'url',value:b?b.url:'',placeholder:'https://...'},
@@ -348,14 +290,14 @@ function renderResearch(area){
   if(!D){area.innerHTML='<div class="empty">No prophecy data loaded.<br><br><span style="font-size:8px">Put <b>prophecy_watchlist_data.js</b> in the <b>data</b> folder next to this file, then reload.</span></div>';setNav(1,1,'0');return}
   const has=(...f)=>!q||f.join(' ').toLowerCase().includes(q);
   const modes=[['watchlist','Watchlist',(D.watchlist||[]).length],['rss','RSS',(D.rss_feeds||[]).length],['verses','Verses',(D.key_bible_verses||[]).length],['terms','Terms',(D.key_terms||[]).length]];
-  let h='<div class="chips">'+modes.map(([k,l,n])=>`<button class="chip${researchMode===k?' on':''}" onclick="researchMode='${k}';render()">${l} ${n}</button>`).join('')+'</div>';
+  let h='<div class="chips">'+modes.map(([k,l,n])=>`<button class="chip${researchMode===k?' on':''}" ${on('setResearchMode',k)}>${l} ${n}</button>`).join('')+'</div>';
   if(researchMode==='watchlist'){researchView=(D.watchlist||[]).filter(i=>has(i.name,i.position,i.total_score,...(i.tags||[])));
     h+=researchView.map(i=>{const n=Number(i.total_score)||0,col=n>=22?'var(--red)':n>=18?'var(--gold)':'var(--cyan)';return`<div class="row" style="border-left-color:${col}"><div class="row-head"><div class="row-main"><div class="row-name">${esc(i.name)}</div><div class="row-sub">${esc(i.position||'No position noted')}</div></div><span class="score" style="color:${col}">${esc(i.total_score)}</span></div><div class="card-tags" style="margin-top:4px">${(i.tags||[]).slice(0,4).map(t=>`<span class="ctag">${esc(t)}</span>`).join('')}</div></div>`}).join('')}
   else if(researchMode==='rss'){researchView=(D.rss_feeds||[]).filter(i=>has(i.title,i.url,...(i.tags||[])));
-    h+=researchView.map((i,x)=>`<div class="row"><div class="row-head"><div class="row-main"><div class="row-name">${esc(i.title)}</div><div class="row-sub">${esc(i.url)}</div></div></div><div class="history-actions" style="margin-top:5px"><button class="hbtn copy" onclick="window.open(researchView[${x}].url,'_blank','noopener')">OPEN</button><button class="hbtn" onclick="copyText(researchView[${x}].url,'URL copied')">COPY</button></div></div>`).join('')}
+    h+=researchView.map((i,x)=>`<div class="row"><div class="row-head"><div class="row-main"><div class="row-name">${esc(i.title)}</div><div class="row-sub">${esc(i.url)}</div></div></div><div class="history-actions" style="margin-top:5px"><button class="hbtn copy" ${on('openUrl',researchView[x].url)}>OPEN</button><button class="hbtn" ${on('copyText',researchView[x].url,'URL copied')}>COPY</button></div></div>`).join('')}
   else if(researchMode==='verses'){researchView=(D.key_bible_verses||[]).filter(i=>has(i.reference,i.label,i.trigger,i.category));
-    h+=researchView.map((i,x)=>`<div class="row" style="border-left-color:var(--gold)"><div class="row-head" onclick="copyText(researchView[${x}].reference||'','Reference copied')"><div class="row-main"><div class="row-name">${esc(i.label||i.reference||'Verse')}</div><div class="row-sub">${esc(i.trigger||'')}</div></div><span class="row-badge">${esc(i.reference||'')}</span></div></div>`).join('')}
-  else{researchView=(D.key_terms||[]).filter(t=>has(t));h+='<div class="terms">'+researchView.map((t,x)=>`<span class="term" onclick="copyText(researchView[${x}],'Term copied')">${esc(t)}</span>`).join('')+'</div>'}
+    h+=researchView.map((i,x)=>`<div class="row" style="border-left-color:var(--gold)"><div class="row-head" ${on('copyText',researchView[x].reference||'','Reference copied')}><div class="row-main"><div class="row-name">${esc(i.label||i.reference||'Verse')}</div><div class="row-sub">${esc(i.trigger||'')}</div></div><span class="row-badge">${esc(i.reference||'')}</span></div></div>`).join('')}
+  else{researchView=(D.key_terms||[]).filter(t=>has(t));h+='<div class="terms">'+researchView.map((t,x)=>`<span class="term" ${on('copyText',researchView[x],'Term copied')}>${esc(t)}</span>`).join('')+'</div>'}
   if(!researchView.length)h+='<div class="empty">No matches</div>';
   area.innerHTML=h;setNav(1,1,researchView.length+' '+researchMode);
 }
@@ -363,7 +305,7 @@ function renderResearch(area){
 // ═══ AI ═══
 function renderAI(area){
   const msgs=aiMessages.map(m=>`<div class="ai-msg ${m.role}">${esc(m.text)}</div>`).join('');
-  area.innerHTML=`<div class="ai-panel"><div class="ai-status"><div class="ai-status-dot" style="background:${serverOnline?'var(--green)':'var(--red)'}"></div><div class="ai-status-text">${serverOnline?'Server online':'Server offline'} &middot; ${clips.length} clips in store</div></div><div class="ai-actions">${[['dedupe','&#x1F9F9; DEDUPE','Remove exact &amp; near duplicates'],['summarize','&#x1F4DD; SUMMARIZE','Condense clipboard history'],['categorize','&#x1F4C2; CATEGORIZE','Auto-tag and sort clips'],['archive','&#x2601;&#xFE0F; ARCHIVE','Important &rarr; cloud']].map(([a,t,d])=>`<div class="ai-btn" onclick="aiAction('${a}')"><div class="ai-btn-title">${t}</div><div class="ai-btn-desc">${d}</div></div>`).join('')}</div><div class="ai-chat"><div class="ai-messages" id="aiMsgs">${msgs||'<div class="ai-msg system">Ask me about your clips, or use the buttons above.</div>'}</div><div class="ai-input-row"><textarea class="ai-input" id="aiInput" placeholder="Ask about your clips..." rows="1" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();aiSend()}"></textarea><button class="ai-send" onclick="aiSend()">SEND</button></div></div></div>`;
+  area.innerHTML=`<div class="ai-panel"><div class="ai-status"><div class="ai-status-dot" style="background:${serverOnline?'var(--green)':'var(--red)'}"></div><div class="ai-status-text">${serverOnline?'Server online':'Server offline'} &middot; ${clips.length} clips in store</div></div><div class="ai-actions">${[['dedupe','&#x1F9F9; DEDUPE','Remove exact &amp; near duplicates'],['summarize','&#x1F4DD; SUMMARIZE','Condense clipboard history'],['categorize','&#x1F4C2; CATEGORIZE','Auto-tag and sort clips'],['archive','&#x2601;&#xFE0F; ARCHIVE','Important &rarr; cloud']].map(([a,t,d])=>`<div class="ai-btn" ${on('aiAction',a)}><div class="ai-btn-title">${t}</div><div class="ai-btn-desc">${d}</div></div>`).join('')}</div><div class="ai-chat"><div class="ai-messages" id="aiMsgs">${msgs||'<div class="ai-msg system">Ask me about your clips, or use the buttons above.</div>'}</div><div class="ai-input-row"><textarea class="ai-input" id="aiInput" placeholder="Ask about your clips..." rows="1" data-enter="aiSend"></textarea><button class="ai-send" ${on('aiSend')}>SEND</button></div></div></div>`;
   const el=document.getElementById('aiMsgs');if(el)el.scrollTop=el.scrollHeight;setNav(1,1,aiMessages.length+' msgs');
 }
 function addAiMsg(role,text){aiMessages.push({role,text,ts:Date.now()});if(aiMessages.length>50)aiMessages=aiMessages.slice(-50);LS.set('pof_ai_messages',aiMessages)}
@@ -411,14 +353,79 @@ function fmtSize(b){if(!b||b<0)return'';if(b<1024)return b+'B';if(b<1048576)retu
 function toggleFiles(folder){if(activeFolder===folder){closeFiles();return}activeFolder=folder;document.querySelectorAll('.fbtn').forEach(b=>b.classList.toggle('active',b.dataset.folder===folder));document.getElementById('fpTitle').textContent=FILE_FOLDERS[folder];document.getElementById('fpList').innerHTML='<div class="fp-loading">Loading...</div>';document.getElementById('filesPanel').classList.add('open');loadFiles(folder)}
 function closeFiles(){activeFolder=null;document.getElementById('filesPanel').classList.remove('open');document.querySelectorAll('.fbtn').forEach(b=>b.classList.remove('active'))}
 async function loadFiles(folder){const list=document.getElementById('fpList');try{const r=await api('/files/'+folder);folderFiles=await r.json();if(activeFolder!==folder)return;if(!folderFiles.length){list.innerHTML='<div class="fp-empty">Folder empty</div>';return}
-  list.innerHTML=folderFiles.map((f,i)=>`<div class="fp-item" onclick="openPath(folderFiles[${i}].path)"><span class="fp-item-icon">${fileIcon(f.name)}</span><span class="fp-item-name" title="${esc(f.name)}">${esc(f.name)}</span><span class="fp-item-size">${fmtSize(f.size)}</span></div>`).join('')}
+  list.innerHTML=folderFiles.map((f,i)=>`<div class="fp-item" ${on('openPath',f.path)}><span class="fp-item-icon">${fileIcon(f.name)}</span><span class="fp-item-name" title="${esc(f.name)}">${esc(f.name)}</span><span class="fp-item-size">${fmtSize(f.size)}</span></div>`).join('')}
   catch(e){list.innerHTML='<div class="fp-empty">'+esc(e.message)+'<br><span style="font-size:8px;color:#3a3d50">Start sync_server.py with file endpoints</span></div>'}}
+
+
+// ═══ CLICK DISPATCH (no inline handlers, so it runs under the desktop app's strict CSP) ═══
+function on(fn,...a){return `data-fn="${fn}" data-a="${esc(JSON.stringify(a))}"`}
+const ACTIONS={openLink,copyIdx,togglePinClip,toggleChain,setTab,savePromptEdit,resetPrompt,promptToSlot,openPrompt,openPath,openClipForm,clearSlot,deletePrompt,deleteLink,delClip,copyText,copyPrompt,copyChain,aiSend,aiAction,addToCategory,addCategory,togglePin,saveWindowPos,deduplicate,exportData,newForTab,navPage,modalSave,closeModal,closeFiles,toggleFiles,
+  openUrl:u=>{if(/^https?:\/\//i.test(u||''))openExternal(u)},
+  setResearchMode:k=>{researchMode=k;render()},setHubMode:k=>{hubMode=k;render()},setPromptCat:k=>{promptCat=k;render()},
+  setPromptEditing:v=>{promptEditing=v;render()},setLinkCat:c=>{linkCat=c;render()},clearChain:()=>{chain=[];render()},
+  editLink:i=>openLinkForm(linkView[i]),newInSlot:n=>openClipForm({slot:n}),pickImport:()=>document.getElementById('fileInput').click()};
+document.addEventListener('click',e=>{
+  if(e.target.id==='modalBg'){closeModal();return}
+  const el=e.target.closest('[data-fn]');if(!el)return;const f=ACTIONS[el.dataset.fn];if(!f)return;
+  e.preventDefault();f(...JSON.parse(el.dataset.a||'[]'));
+});
+document.addEventListener('dblclick',e=>{const el=e.target.closest('[data-dbl]');if(el&&!e.target.closest('button'))copyIdx(+el.dataset.dbl)});
+document.addEventListener('contextmenu',e=>{const el=e.target.closest('[data-ctx]');if(el){e.preventDefault();removeCategory(el.dataset.ctx)}});
+document.addEventListener('keydown',e=>{const el=e.target.closest&&e.target.closest('[data-enter]');if(el&&e.key==='Enter'&&!e.shiftKey){e.preventDefault();ACTIONS[el.dataset.enter]()}});
+document.getElementById('fileInput').addEventListener('change',handleImport);
+function openExternal(u){window.open(u,'_blank','noopener')}
+
+// ═══ DESKTOP MODE (inside the ClipSync Tauri app) ═══
+// Clips come from the encrypted desktop vault, so they sync to Cloudflare and the Synology.
+// A slot is stored as tag "slot:N", a category as "cat:<id>". Slot clips are kept so they never age out.
+const TAURI=window.__TAURI__,DESKTOP=!!(TAURI&&TAURI.core);
+if(DESKTOP){
+  // Never copy vault text into the webview's plaintext storage.
+  clips=[];localStorage.removeItem('pof_clips');localStorage.removeItem('pof_pending');pending=[];
+  persist=()=>LS.set('pof_bookmarks',bookmarks);
+  const invoke=(c,a)=>TAURI.core.invoke(c,a);
+  const META=t=>t.startsWith('slot:')||t.startsWith('cat:');
+  const fromDesktop=it=>{const slotTag=it.tags.find(t=>t.startsWith('slot:'));return{id:it.id,content:it.text??it.title,_orig:it.text,secret:it.is_secret||it.text==null,
+    tags:it.tags.filter(t=>!META(t)),slot:slotTag?parseInt(slotTag.slice(5))||null:null,categories:it.tags.filter(t=>t.startsWith('cat:')).map(t=>t.slice(4)),
+    pinned:it.kept,created_at:it.created_at,source_app:it.source_app}};
+  const toTags=c=>[...(c.tags||[]),...(c.slot?['slot:'+c.slot]:[]),...(c.categories||[]).map(x=>'cat:'+x)];
+  const fail=e=>toast(String(e).slice(0,80));
+  load=async function(){try{clips=(await invoke('clipboard_items',{limit:1000})).map(fromDesktop);serverOnline=true}catch(e){serverOnline=false;document.getElementById('statusDot').title=String(e)}
+    document.getElementById('statusDot').classList.toggle('offline',!serverOnline);if(serverOnline)document.getElementById('statusDot').title='Desktop vault (synced)'};
+  loadBookmarks=async()=>{};
+  push=async()=>{persist()};
+  cCreate=async c=>{try{const it=await invoke('add_text',{text:c.content,tags:toTags(c),kept:!!(c.pinned||c.slot)});c.id=it.id;c._orig=c.content}catch(e){fail(e)}await load();render()};
+  cSave=async c=>{try{if(c.secret){toast('Secret clips cannot be edited');return}
+      if(c.content!==c._orig){const old=c.id;const it=await invoke('add_text',{text:c.content,tags:toTags(c),kept:!!(c.pinned||c.slot)});c.id=it.id;c._orig=c.content;await invoke('remove',{id:old})}
+      else{await invoke('set_clip_tags',{id:c.id,tags:toTags(c)});await invoke('keep',{id:c.id,kept:!!(c.pinned||c.slot)})}}
+    catch(e){fail(e)}};
+  cDel=async id=>{try{await invoke('remove',{id})}catch(e){fail(e)}};
+  copyIdx=i=>{const c=clips[i];if(c)invoke('copy',{id:c.id,paste:false}).then(()=>toast('Copied')).catch(fail)};
+  togglePin=async force=>{pinned=typeof force==='boolean'?force:!pinned;document.getElementById('btnPin').classList.toggle('on',pinned);try{await TAURI.window.getCurrentWindow().setAlwaysOnTop(pinned);toast(pinned?'On top':'Not on top')}catch(e){fail(e)}};
+  saveWindowPos=()=>toast('The desktop app remembers this window');
+  restoreWindowPos=()=>{};
+  openPath=p=>copyText(p,'Path copied');
+  openExternal=u=>copyText(u,'Link copied — paste in your browser');
+  ACTIONS.copyIdx=copyIdx;ACTIONS.togglePin=togglePin;ACTIONS.saveWindowPos=saveWindowPos;ACTIONS.openPath=openPath;
+  document.querySelector('.files-bar').style.display='none';
+  // AI goes to the desktop assistant (DeepSeek / Ollama / any API, set in ClipSync Settings → AI), streamed.
+  const AI_PROMPTS={summarize:'Summarize what is in my recent clipboard history in a few bullet points.',categorize:'Suggest short category names for my recent clips, and which clips go in each.',archive:'Which of my recent clips look important enough to keep long term? List them briefly.'};
+  aiAction=a=>{if(a==='dedupe'){deduplicate();return}sendChat(AI_PROMPTS[a]||a)};
+  aiSend=()=>{const input=document.getElementById('aiInput');const text=(input&&input.value||'').trim();if(text)sendChat(text)};
+  ACTIONS.aiAction=aiAction;ACTIONS.aiSend=aiSend;
+  let chatBusy=false;
+  async function sendChat(text){if(chatBusy)return;chatBusy=true;addAiMsg('user',text);const history=aiMessages.filter(m=>m.role==='user'||m.role==='assistant').slice(-12).map(m=>({role:m.role,content:m.text}));
+    const reply={role:'assistant',text:'…',ts:Date.now()};aiMessages.push(reply);render();
+    const request=(crypto.randomUUID&&crypto.randomUUID())||gid('r');let got='';
+    const un=await TAURI.event.listen('ai-chunk',ev=>{if(ev.payload.id!==request)return;got+=ev.payload.delta;reply.text=got;const el=document.querySelector('.ai-msg.assistant:last-child');if(el){el.textContent=got;el.parentElement.scrollTop=1e9}});
+    try{const full=await invoke('ai_chat',{request,messages:history,includeClips:10});reply.text=full||got||'No response'}catch(e){reply.text='Error: '+e}
+    un();chatBusy=false;LS.set('pof_ai_messages',aiMessages.slice(-50));if(tab==='ai')render()}
+  TAURI.event.listen('clips-changed',async()=>{await load();if(tab==='hotkeys'||tab==='history'||tab.startsWith('cat_'))render()});
+}
 
 // ═══ INIT ═══
 function sig(){return clips.length+':'+(clips[0]?.id||'')+':'+clips.map(c=>c.slot||'').join('')}
 async function init(){renderTabs();render();restoreWindowPos();await load();loadBookmarks();render()}
 init();
 let lastSig=sig();
-setInterval(async()=>{await load();const s=sig();if(s!==lastSig&&(tab==='hotkeys'||tab==='history'||tab.startsWith('cat_'))&&!document.getElementById('modalBg').classList.contains('open'))render();lastSig=s},POLL_INTERVAL);
-
-</script></body></html>
+setInterval(async()=>{await load();const s=sig();if(s!==lastSig&&(tab==='hotkeys'||tab==='history'||tab.startsWith('cat_'))&&!document.getElementById('modalBg').classList.contains('open'))render();lastSig=s},DESKTOP?5000:POLL_INTERVAL);
