@@ -1,0 +1,148 @@
+// Drives the installed Windows app the way a person would: real clipboard, real keystrokes.
+// Usage: node scripts/windows-e2e/run.mjs <path to clipsync.exe>. Creates a vault, so run it only in CI.
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { chromium } from 'playwright-core'
+
+assert.ok(process.env.CI, 'This test creates a vault and changes startup settings. Run it only in CI.')
+const exe = process.argv[2]
+const here = import.meta.dirname
+const shots = 'e2e-screenshots'
+mkdirSync(shots, { recursive: true })
+const targetFile = join(process.env.RUNNER_TEMP, 'target.txt')
+rmSync(targetFile, { force: true })
+const powershell = (command) => execFileSync('powershell', ['-NoProfile', '-Command', command], { encoding: 'utf8' }).trim()
+
+async function until(what, check, timeout = 20_000) {
+  const end = Date.now() + timeout
+  let last
+  while (Date.now() < end) {
+    try { const value = await check(); if (value) return value } catch (error) { last = error }
+    await sleep(150)
+  }
+  throw new Error(`Timed out: ${what}${last ? ` (${last.message})` : ''}`)
+}
+const step = (text) => console.log(`ok - ${text}`)
+
+function launch(...args) {
+  return spawn(exe, args, { stdio: 'ignore',
+    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9222' } })
+}
+async function attach() {
+  const browser = await until('connect to the app', () => chromium.connectOverCDP('http://127.0.0.1:9222'))
+  const pages = () => browser.contexts().flatMap((context) => context.pages())
+  const main = await until('main window', () => pages().find((page) => /(\/|index\.html)$/.test(page.url())))
+  const popup = await until('popup window', () => pages().find((page) => page.url().includes('?popup')))
+  return { browser, main, popup }
+}
+
+const input = spawn('powershell', ['-NoProfile', '-File', join(here, 'input.ps1')], { stdio: ['pipe', 'pipe', 'inherit'] })
+await once(input.stdout, 'data')
+async function send(line) { input.stdin.write(`${line}\n`); await once(input.stdout, 'data') }
+const VK = { ctrl: '11', shift: '10', v: '56', enter: '0D', down: '28', two: '32', alt: '12' }
+const keys = (...names) => send(`keys ${names.map((name) => VK[name]).join(' ')}`)
+
+const visible = (title) => powershell(`Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c,string t); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);'; [W.U]::IsWindowVisible([W.U]::FindWindow([NullString]::Value,'${title}'))`) === 'True'
+const clipboard = () => powershell('Get-Clipboard -Raw')
+const target = () => readFileSync(targetFile, 'utf8')
+
+let app = launch()
+let targetApp
+try {
+  let { browser, main, popup } = await attach()
+  const row = (page, text) => page.getByRole('list', { name: 'Clipboard history' }).getByRole('button', { name: text })
+  const titles = (page) => page.getByRole('list', { name: 'Clipboard history' }).getByRole('button').locator('span').allTextContents()
+  const copy = async (text, title = text) => {
+    powershell(`Set-Clipboard -Value '${text}'`)
+    await until(`capture "${title}"`, async () => (await titles(main))[0] === title)
+  }
+  const pasteWith = async (...actions) => {
+    const before = target()
+    await send('click 150 130')
+    await keys('ctrl', 'shift', 'v')
+    await until('popup opens', () => visible('ClipSync Quick Search'))
+    await sleep(700)
+    for (const action of actions) { await keys(...action); await sleep(150) }
+    await until('text arrives in the other app', () => target() !== before)
+    await sleep(300)
+    return target().slice(before.length)
+  }
+
+  await main.locator('input[name=passphrase]').fill('correct horse battery')
+  await main.getByRole('button', { name: 'Create vault' }).click()
+  await row(main, /.*/).first().or(main.getByText('Copy something to start your history.')).waitFor()
+  step('created a vault with the key in Windows Credential Manager')
+
+  const run = powershell("(Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run').PSObject.Properties | ? Value -like '*clipsync*' | % Value")
+  assert.match(run, /--hidden/)
+  step('registered to start with Windows')
+
+  for (const text of ['clip-one', 'clip-two', 'clip-three']) await copy(text)
+  powershell("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; [Windows.Forms.Clipboard]::SetImage((New-Object Drawing.Bitmap 64,48))")
+  await until('capture an image', async () => (await titles(main))[0].startsWith('Image 64'))
+  powershell(`Set-Clipboard -Path '${join(here, 'run.mjs')}'`)
+  await until('capture a file', async () => (await titles(main))[0] === 'run.mjs')
+  step('captured text, an image and a file')
+
+  await copy('clip-one')
+  assert.equal((await titles(main)).filter((title) => title === 'clip-one').length, 1)
+  step('copying the same text again moved it to the top without a duplicate')
+
+  targetApp = spawn('powershell', ['-NoProfile', '-STA', '-File', join(here, 'target.ps1'), '-Out', targetFile], { stdio: 'ignore' })
+  await until('paste target opens', () => target() === '')
+  await copy('clip-four')
+  assert.equal(await pasteWith(['enter']), 'clip-four')
+  step('Ctrl+Shift+V then Enter pasted into another app')
+  assert.equal(await pasteWith(['down'], ['enter']), 'clip-one')
+  await copy('clip-newest')
+  assert.equal(await pasteWith(['enter']), 'clip-newest')
+  step('the popup opened on the newest clip after an older one was picked')
+  assert.equal(await pasteWith(['alt', 'two']), 'clip-four')
+  step('Alt+2 quick paste')
+  await popup.screenshot({ path: join(shots, 'popup.png') })
+
+  await main.getByRole('button', { name: 'clip-two' }).click()
+  await main.getByRole('button', { name: 'Keep', exact: true }).click()
+  await copy('after-pin')
+  await main.getByRole('button', { name: 'Pinned' }).click()
+  await until('pinned filter', async () => (await titles(main)).join() === 'clip-two')
+  await main.getByRole('button', { name: 'Pinned' }).click()
+  step('a pin did not bury the newest clip, and the Pinned filter found it')
+
+  const link = 'https://claude.ai/code/session_01Dupnr5BmdeztzWouLBAydy'
+  await copy(link)
+  await sleep(32_000)
+  assert.equal(clipboard(), link)
+  step('an ordinary link was still on the clipboard after 32 seconds')
+  await copy('password: hunter2 xyz', 'Hidden secret')
+  await until('secret cleared', () => clipboard() === '', 40_000)
+  step('a password was masked and cleared')
+  await main.screenshot({ path: join(shots, 'main.png') })
+
+  const second = launch()
+  const [code] = await once(second, 'exit')
+  assert.equal(code, 0)
+  assert.ok(visible('ClipSync'))
+  step('opening it twice showed the running app')
+
+  await browser.close()
+  app.kill()
+  await sleep(1500)
+  app = launch('--hidden')
+  ;({ browser, main, popup } = await attach())
+  await until('history after restart', async () => (await titles(main)).includes('clip-two'))
+  assert.ok(!visible('ClipSync'))
+  step('history survived a restart, and starting at login stayed in the tray')
+  await browser.close()
+} finally {
+  try {
+    powershell(`Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save('${join(process.cwd(), shots, 'desktop.png')}')`)
+  } catch (error) { console.error(error.message) }
+  app.kill()
+  targetApp?.kill()
+  input.kill()
+}

@@ -23,8 +23,7 @@ assert.throws(() => open(unhex(c.key), new Uint8Array(), unhex(c.envelope)), 'wr
 console.log('mobile format: all checks passed')
 
 import { isSecret } from '../src/format.ts'
-for (const s of ['password=example', '4111 1111 1111 1111', 'AKIA0123456789ABCDEF', '-----BEGIN PRIVATE KEY-----',
-  'eyJhbGci.eyJzdWI.signature', 'cskey_' + 'a'.repeat(64), 'csdev_' + 'b'.repeat(64)]) assert.ok(isSecret(s), s)
-assert.ok(!isSecret('A meeting at 4 tomorrow'))
-assert.ok(!isSecret('4111 1111 1111 1112'))
+const cases = JSON.parse(readFileSync(new URL('../../../crates/clip-core/secret-cases.json', import.meta.url), 'utf8'))
+for (const s of cases.secret) assert.ok(isSecret(s), `missed: ${s}`)
+for (const s of cases.plain) assert.ok(!isSecret(s), `false alarm: ${s}`)
 console.log('mobile secret detector: matches desktop cases')

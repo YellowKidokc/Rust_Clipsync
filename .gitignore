@@ -9,3 +9,4 @@ worker/.dev.vars*
 
 apps/nas/.env
 worker/public/
+e2e-screenshots/

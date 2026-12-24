@@ -327,6 +327,7 @@ impl Store {
                 let changed = tracked(&disk, &id)?;
                 if changed {
                     disk.execute("DELETE FROM clips WHERE id=?", [&id])?;
+                    disk.execute("DELETE FROM recent WHERE id=?", [&id])?;
                     Self::unindex(&memory, &id)?;
                 }
                 write_versions(&disk, &id, &Versions::default(), true)?;

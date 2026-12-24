@@ -387,7 +387,7 @@ fn ingest(app: &AppHandle, source: Option<String>) -> Result<()> {
     }
     drop(clipboard);
     if let Some(store) = state.store.lock().unwrap().as_mut() {
-        store.add(content, source, secret)?;
+        store.capture(content, source, secret)?;
         let _ = app.emit("clips-changed", ());
     }
     Ok(())

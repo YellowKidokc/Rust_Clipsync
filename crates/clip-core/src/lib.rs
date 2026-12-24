@@ -3,8 +3,9 @@ pub mod sync;
 
 use anyhow::{Context, Result};
 use clip_crypto::Key;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
@@ -49,6 +50,39 @@ impl Content {
             Self::Image { .. } => false,
         }
     }
+
+    /// Identifies identical content. Kept in memory only.
+    fn fingerprint(&self, is_secret: bool) -> [u8; 32] {
+        fn field(digest: &mut Sha256, bytes: &[u8]) {
+            digest.update(bytes.len().to_le_bytes());
+            digest.update(bytes);
+        }
+        let mut digest = Sha256::new();
+        digest.update([u8::from(is_secret), self.kind() as u8]);
+        match self {
+            Self::Text(text) => field(&mut digest, text.as_bytes()),
+            Self::Image {
+                width,
+                height,
+                rgba,
+            } => {
+                digest.update(width.to_le_bytes());
+                digest.update(height.to_le_bytes());
+                field(&mut digest, rgba);
+            }
+            Self::Files(files) => {
+                for (name, bytes) in files {
+                    field(&mut digest, name.as_bytes());
+                    field(&mut digest, bytes);
+                }
+            }
+        }
+        digest.finalize().into()
+    }
+}
+
+fn now() -> Result<u64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -81,13 +115,18 @@ impl Store {
         let db = Connection::open(path)?;
         db.execute_batch(
             "PRAGMA secure_delete=ON;
-            CREATE TABLE IF NOT EXISTS clips (id TEXT PRIMARY KEY, body BLOB NOT NULL);",
+            CREATE TABLE IF NOT EXISTS clips (id TEXT PRIMARY KEY, body BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS recent (id TEXT PRIMARY KEY, used INTEGER NOT NULL);",
         )?;
         db.execute_batch(sync::SCHEMA)?;
         let index = Connection::open_in_memory()?;
-        index.execute_batch("PRAGMA temp_store=MEMORY;
+        index.execute_batch(
+            "PRAGMA temp_store=MEMORY;
             CREATE VIRTUAL TABLE search USING fts5(id UNINDEXED, body);
-            CREATE TABLE items (id TEXT PRIMARY KEY, created INTEGER, kept INTEGER, metadata TEXT);")?;
+            CREATE TABLE items (id TEXT PRIMARY KEY, created INTEGER, kept INTEGER, metadata TEXT,
+                used INTEGER, hash BLOB);
+            CREATE INDEX items_hash ON items(hash);",
+        )?;
         let mut store = Self { db, index, key };
         let mut query = store.db.prepare("SELECT id, body FROM clips")?;
         let mut rows = query.query([])?;
@@ -96,6 +135,16 @@ impl Store {
             let bytes: Vec<u8> = row.get(1)?;
             let clip = store.decode(&id, &bytes)?;
             Self::index(&store.index, &clip)?;
+        }
+        drop(rows);
+        drop(query);
+        let mut query = store.db.prepare("SELECT id, used FROM recent")?;
+        let mut rows = query.query([])?;
+        while let Some(row) = rows.next()? {
+            store.index.execute(
+                "UPDATE items SET used=?2 WHERE id=?1",
+                params![row.get::<_, String>(0)?, row.get::<_, i64>(1)?],
+            )?;
         }
         drop(rows);
         drop(query);
@@ -135,12 +184,14 @@ impl Store {
             )?;
         }
         index.execute(
-            "INSERT OR REPLACE INTO items VALUES (?1,?2,?3,?4)",
+            "INSERT OR REPLACE INTO items VALUES (?1,?2,?3,?4,
+                COALESCE((SELECT used FROM items WHERE id=?1),?2),?5)",
             params![
                 item.id,
                 item.created_at,
                 item.kept,
-                serde_json::to_string(item)?
+                serde_json::to_string(item)?,
+                clip.content.fingerprint(item.is_secret)
             ],
         )?;
         Ok(())
@@ -160,6 +211,37 @@ impl Store {
         Self::index(&memory, clip)?;
         disk.commit()?;
         memory.commit()?;
+        Ok(())
+    }
+
+    /// Record a clipboard copy. Copying something already in history moves that clip to the
+    /// top, keeping its ID, tags and pin. The order is local to this device and never synced.
+    pub fn capture(
+        &mut self,
+        content: Content,
+        source_app: Option<String>,
+        concealed: bool,
+    ) -> Result<()> {
+        let is_secret = concealed || content.is_secret();
+        let existing: Option<String> = self
+            .index
+            .query_row(
+                "SELECT id FROM items WHERE hash=?1 ORDER BY kept DESC, used DESC LIMIT 1",
+                [content.fingerprint(is_secret)],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(id) = existing else {
+            self.add(content, source_app, concealed)?;
+            return Ok(());
+        };
+        let used = now()?;
+        self.db.execute(
+            "INSERT OR REPLACE INTO recent VALUES (?1,?2)",
+            params![id, used],
+        )?;
+        self.index
+            .execute("UPDATE items SET used=?2 WHERE id=?1", params![id, used])?;
         Ok(())
     }
 
@@ -193,7 +275,7 @@ impl Store {
             id: Ulid::new().to_string(),
             kind: content.kind(),
             source_app,
-            created_at: SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64,
+            created_at: now()?,
             kept: false,
             title,
             tags: vec![],
@@ -211,16 +293,33 @@ impl Store {
         Ok(item)
     }
 
+    /// Matching clips, most recently copied first.
     pub fn list(&self, query: &str, limit: u32) -> Result<Vec<Item>> {
+        self.select(query, limit, "1", "used DESC, id DESC")
+    }
+
+    /// Matching pinned clips, most recently copied first.
+    pub fn list_pinned(&self, query: &str, limit: u32) -> Result<Vec<Item>> {
+        self.select(query, limit, "kept=1", "used DESC, id DESC")
+    }
+
+    /// Every clip with the pinned ones first, so a limit never cuts them off.
+    pub fn list_pinned_first(&self, limit: u32) -> Result<Vec<Item>> {
+        self.select("", limit, "1", "kept DESC, used DESC, id DESC")
+    }
+
+    fn select(&self, query: &str, limit: u32, filter: &str, order: &str) -> Result<Vec<Item>> {
         let terms = query
             .split(|c: char| !c.is_alphanumeric())
             .filter(|s| !s.is_empty())
             .map(|s| format!("\"{s}\"*"))
             .collect::<Vec<_>>()
             .join(" AND ");
-        let mut stmt = self.index.prepare(
-            "SELECT metadata FROM items WHERE ?1='' OR id IN (SELECT id FROM search WHERE search MATCH NULLIF(?1,''))
-            ORDER BY kept DESC, created DESC, id DESC LIMIT ?2")?;
+        let mut stmt = self.index.prepare(&format!(
+            "SELECT metadata FROM items WHERE {filter} AND
+            (?1='' OR id IN (SELECT id FROM search WHERE search MATCH NULLIF(?1,'')))
+            ORDER BY {order} LIMIT ?2"
+        ))?;
         let mut rows = stmt.query(params![terms, limit])?;
         let mut items = Vec::new();
         while let Some(row) = rows.next()? {
@@ -297,7 +396,7 @@ impl Store {
 
     fn prune(&mut self) -> Result<()> {
         let mut stmt = self.index.prepare(
-            "SELECT id FROM items WHERE kept=0 ORDER BY created DESC,id DESC LIMIT -1 OFFSET 2000",
+            "SELECT id FROM items WHERE kept=0 ORDER BY used DESC,id DESC LIMIT -1 OFFSET 2000",
         )?;
         let ids = stmt
             .query_map([], |row| row.get::<_, String>(0))?
@@ -321,6 +420,7 @@ impl Store {
         let disk = self.db.transaction()?;
         let memory = self.index.transaction()?;
         disk.execute("DELETE FROM clips WHERE id=?1", [id])?;
+        disk.execute("DELETE FROM recent WHERE id=?1", [id])?;
         sync::record_delete(&disk, &self.key, id)?;
         Self::unindex(&memory, id)?;
         disk.commit()?;
@@ -360,6 +460,42 @@ mod tests {
             assert!(matches[0].kept);
             store.delete(&public.id)?;
             assert!(store.list("blueb", 100)?.is_empty());
+            Ok(())
+        })();
+        let _ = std::fs::remove_file(path);
+        outcome
+    }
+
+    #[test]
+    fn repeat_copies_move_up_and_pins_do_not_bury_new_clips() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("clipsync-{}.sqlite", Ulid::new()));
+        let outcome = (|| {
+            let key = clip_crypto::derive(b"regression test", &[0; 16])?;
+            let mut store = Store::open(&path, key.clone())?;
+            let text = |value: &str| Content::Text(value.into());
+            let titles = |items: Vec<Item>| items.into_iter().map(|i| i.title).collect::<Vec<_>>();
+            store.capture(text("first"), None, false)?;
+            let first = store.list("", 1)?.remove(0);
+            store.set_kept(&first.id, true)?;
+            store.capture(text("second"), None, false)?;
+            assert_eq!(titles(store.list("", 9)?), ["second", "first"]);
+            assert_eq!(titles(store.list_pinned("", 9)?), ["first"]);
+            assert_eq!(titles(store.list_pinned_first(1)?), ["first"]);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            store.capture(text("first"), None, false)?;
+            assert_eq!(titles(store.list("", 9)?), ["first", "second"]);
+            // Editing a clip must not lose its place, and neither must a restart.
+            store.set_tags(&first.id, vec!["tag".into()])?;
+            drop(store);
+            let mut store = Store::open(&path, key)?;
+            let items = store.list("", 9)?;
+            assert_eq!(items[0].id, first.id);
+            assert!(items[0].kept);
+            assert_eq!(items[0].tags, ["tag"]);
+            assert_eq!(items.len(), 2);
+            // The same text marked as concealed must not reuse the visible clip.
+            store.capture(text("first"), None, true)?;
+            assert_eq!(store.list("", 9)?.len(), 3);
             Ok(())
         })();
         let _ = std::fs::remove_file(path);

@@ -2,6 +2,12 @@
 
 ClipSync Phase 1 is an offline desktop clipboard manager. It captures text, images, and regular files into an encrypted local vault. Open quick search with **Ctrl+Shift+V**. Use the arrow keys and **Enter** to paste, or **Alt+1–5** for the first five matches. You can keep or delete a clip in either window. Closing the main window leaves capture running in the tray. Choose **Quit** from the tray to exit.
 
+Copying something you already have moves it to the top. Press **Alt+P** in the popup, or choose **Pinned**, to see only the clips you kept.
+
+## Install on Windows
+
+Open the latest successful [Desktop checks](https://github.com/YellowKidokc/Rust_Clipsync/actions/workflows/desktop.yml) run while signed in to GitHub, download **ClipSync-windows-installer**, unzip it, and run the setup file. The installer isn't code-signed, so Windows may show a SmartScreen warning. ClipSync starts in the tray when you sign in. You can turn that off in **Settings**.
+
 ## Run locally
 
 Install Node.js 24, a current stable Rust toolchain, and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. On Windows, install the MSVC C++ build tools and WebView2. On Linux, use an X11 session with an unlocked Secret Service keyring. In addition to the Tauri libraries, install the D-Bus and libxkbcommon development packages (`libdbus-1-dev` and `libxkbcommon-dev` on Debian/Ubuntu). On macOS, grant Accessibility permission if the popup cannot send paste to the previous app.

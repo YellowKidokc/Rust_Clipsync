@@ -175,21 +175,31 @@ export function ulid(now = Date.now()) {
 }
 
 // Port of crates/clip-core/src/secret.rs. The desktop and NAS reject relay events whose
-// clips look secret, so the phone must never upload one. Keep patterns identical.
-const KNOWN = /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b|\b(?:cs(?:key|dev)_[a-f0-9]{64}|sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[A-Za-z0-9_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,})\b|\b(?:password|passphrase|passwd|pwd|api[_ -]?key|secret|token)\s*[:=]\s*\S/i
+// clips look secret, so the phone must never upload one. Keep the rules identical: both
+// sides are tested against crates/clip-core/secret-cases.json.
+const KNOWN = /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b|\b(?:cs(?:key|dev)_[a-f0-9]{64}|sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[A-Za-z0-9_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,})\b|\b(?:password|passphrase|passwd|pwd)\s*[:=]\s*\S/i
+const LABELLED = /(?:\b|_)(?:api[_ -]?key|secret|token)["']?\s*[:=]\s*["']?([A-Za-z0-9_+/=.-]{8,})/gi
+const SECRET_URL = /:\/\/[^\s/@:]*:[^\s/@]+@|[?&#;](?:[a-z0-9_-]*(?:token|secret|signature|password|passwd|api[_-]?key)|key|sig|auth|pwd)=[^&#\s]{8,}|hooks\.slack\.com\/services\/|\/api\/webhooks\/[0-9]+\//i
+const URL_TEXT = /\b(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>"'`]+/gi
 const TOKEN = /[A-Za-z0-9_+/=-]{24,}/g
 const CARD = /[0-9](?:[ -]?[0-9])+/g
 
-export function isSecret(text: string): boolean {
-  if (KNOWN.test(text)) return true
-  for (const [m] of text.matchAll(TOKEN)) {
-    if (!/[0-9]/.test(m) || !/[A-Za-z]/.test(m)) continue
-    const counts = new Map<string, number>()
-    for (const ch of m) counts.set(ch, (counts.get(ch) ?? 0) + 1)
-    let entropy = 0
-    for (const n of counts.values()) { const p = n / m.length; entropy -= p * Math.log2(p) }
-    if (entropy >= 4.2) return true
-  }
+function looksRandom(token: string): boolean {
+  if (!/[0-9]/.test(token) || !/[A-Za-z]/.test(token)) return false
+  const counts = new Map<string, number>()
+  for (const ch of token) counts.set(ch, (counts.get(ch) ?? 0) + 1)
+  let entropy = 0
+  for (const n of counts.values()) { const p = n / token.length; entropy -= p * Math.log2(p) }
+  const classes = [...token].filter((c) => /[A-Za-z0-9]/.test(c)).map((c) => (/[0-9]/.test(c) ? 2 : /[A-Z]/.test(c) ? 1 : 0))
+  const switches = classes.filter((c, i) => i > 0 && c !== classes[i - 1]).length
+  return entropy >= 4.2 && switches * 10 >= classes.length * 3
+}
+
+export function isSecret(input: string): boolean {
+  if (KNOWN.test(input) || SECRET_URL.test(input)) return true
+  for (const [, value] of input.matchAll(LABELLED)) if (/[0-9]/.test(value)) return true
+  const text = input.replace(URL_TEXT, ' ')
+  for (const [m] of text.matchAll(TOKEN)) if (looksRandom(m)) return true
   for (const [m] of text.matchAll(CARD)) {
     const digits = [...m].filter((c) => c >= '0' && c <= '9').map(Number)
     if (digits.length < 13 || digits.length > 19 || digits.every((n) => n === digits[0])) continue

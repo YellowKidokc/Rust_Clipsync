@@ -50,6 +50,7 @@ function SettingsForm({ initial, save }: { initial: Settings; save: (settings: S
           ['text', 'Text'],
           ['images', 'Images'],
           ['files', 'Files'],
+          ['startAtLogin', 'Start ClipSync when I sign in'],
         ] as const).map(([key, label]) => (
           <label key={key} className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={settings[key]} onChange={(event) => edit(key, event.target.checked)} />
@@ -246,8 +247,10 @@ function DesktopContent() {
   const [view, setView] = useState<'history' | 'assistant' | 'settings'>('history')
   const [assistantFocus, setAssistantFocus] = useState(0)
   const [query, setQuery] = useState('')
-  const [results, setResults] = useState<{ query: string; clips: Clip[] }>()
-  const clips = results?.query === query ? results.clips : []
+  const [pinned, setPinned] = useState(false)
+  const [results, setResults] = useState<{ query: string; pinned: boolean; clips: Clip[] }>()
+  const current = results?.query === query && results.pinned === pinned
+  const clips = current ? results.clips : []
   const [selected, setSelected] = useState('')
   const [display, setDisplay] = useState<{ id: string; preview: Preview }>()
   const [version, setVersion] = useState(0)
@@ -276,6 +279,14 @@ function DesktopContent() {
     }
     if (popup) {
       window.addEventListener('keydown', dismissOnEscape)
+      // Always open on the newest clip, not on whatever was picked last time.
+      listeners.push(listen('popup-opened', () => {
+        setQuery('')
+        setSelected('')
+        setPinned(false)
+        setDeleting('')
+        setError('')
+      }))
       listeners.push(getCurrentWindow().onFocusChanged(({ payload: focused }) => {
         if (focused) {
           input.current?.focus()
@@ -293,10 +304,10 @@ function DesktopContent() {
   useEffect(() => {
     if (!status?.ready) return
     let stale = false
-    void desktop.search(query).then((items) => { if (!stale) setResults({ query, clips: items }) })
+    void desktop.search(query, pinned).then((items) => { if (!stale) setResults({ query, pinned, clips: items }) })
       .catch((reason) => { if (!stale) setError(errorMessage(reason)) })
     return () => { stale = true }
-  }, [query, status?.ready, version])
+  }, [query, pinned, status?.ready, version])
 
   const activeId = active?.id
   useEffect(() => {
@@ -323,6 +334,12 @@ function DesktopContent() {
     void act('copy', () => desktop.copy(clip.id, popup))
   }
 
+  function togglePinned() {
+    setPinned((value) => !value)
+    setSelected('')
+    input.current?.focus()
+  }
+
   function keys(event: KeyboardEvent<HTMLElement>) {
     if (!popup || event.defaultPrevented) return
     if (event.key === 'Escape') {
@@ -338,6 +355,11 @@ function DesktopContent() {
       const next = Math.max(0, Math.min(clips.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)))
       setSelected(clips[next].id)
       document.getElementById(clips[next].id)?.scrollIntoView({ block: 'nearest' })
+      return
+    }
+    if (event.altKey && event.code === 'KeyP') {
+      event.preventDefault()
+      togglePinned()
       return
     }
     if (busy) return
@@ -429,14 +451,18 @@ function DesktopContent() {
           </div>
         ) : (
           <div className={cn('flex min-h-0 flex-1 flex-col gap-3', popup ? 'p-3' : 'p-4')}>
-            <div className="relative">
+            <div className="flex gap-2">
+              <div className="relative flex-1">
               <Search aria-hidden="true" size={16} className="absolute left-3 top-3 text-muted-foreground" />
               <Input ref={input} autoFocus aria-label="Search clips" placeholder="Search clips…" value={query}
                 className="h-10 pl-9" onChange={(event) => { setQuery(event.target.value); setSelected('') }} />
+              </div>
+              <Button type="button" className="h-10" variant={pinned ? 'default' : 'outline'} aria-pressed={pinned}
+                onClick={togglePinned}><Pin /> Pinned</Button>
             </div>
             <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] overflow-hidden rounded-lg border">
               <ul aria-label="Clipboard history" className="min-w-0 overflow-auto border-r bg-card p-2">
-                {clips.length === 0 && <li className="px-3 py-3 text-sm text-muted-foreground">{results?.query !== query ? 'Searching…' : query ? 'No matching clips' : 'Copy something to start your history.'}</li>}
+                {clips.length === 0 && <li className="px-3 py-3 text-sm text-muted-foreground">{!current ? 'Searching…' : pinned && !query ? 'Keep a clip to pin it here.' : query ? 'No matching clips' : 'Copy something to start your history.'}</li>}
                 {clips.map((clip, index) => {
                   const Icon = clip.is_secret ? LockKeyhole : clipIcons[clip.kind]
                   return (
@@ -498,7 +524,7 @@ function DesktopContent() {
                 )}
               </section>
             </div>
-            <p className="text-xs text-muted-foreground">{popup ? '↑ ↓ Navigate · Enter Paste · Alt+1–5 Quick paste · Esc Close' : 'Ctrl+Shift+V opens quick search'}</p>
+            <p className="text-xs text-muted-foreground">{popup ? '↑ ↓ Navigate · Enter Paste · Alt+1–5 Quick paste · Alt+P Pinned · Esc Close' : 'Ctrl+Shift+V opens quick search'}</p>
           </div>
         )}
       </main>

@@ -9,7 +9,7 @@ mod sync;
 use anyhow::{anyhow, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use capture::ClipboardState;
-use clip_core::{Content, Item, Store};
+use clip_core::{Content, Item, Kind, Store};
 use fs2::FileExt;
 use image::{DynamicImage, ImageFormat, RgbaImage};
 use serde::{Deserialize, Serialize};
@@ -25,9 +25,12 @@ use tauri::{
     tray::TrayIconBuilder,
     AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent,
 };
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use zeroize::Zeroizing;
 
+/// Passed when ClipSync is started at login.
+const HIDDEN: &str = "--hidden";
 const MAX_CLIP_BYTES: usize = 64 * 1024 * 1024;
 type Command<T> = std::result::Result<T, String>;
 
@@ -47,6 +50,7 @@ pub struct Settings {
     api_base: String,
     /// Model name for API providers, e.g. deepseek-chat or deepseek-reasoner.
     api_model: String,
+    start_at_login: bool,
 }
 
 impl Default for Settings {
@@ -62,6 +66,7 @@ impl Default for Settings {
             provider: "ollama".into(),
             api_base: String::new(),
             api_model: "deepseek-chat".into(),
+            start_at_login: true,
         }
     }
 }
@@ -89,6 +94,30 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     file.as_file().sync_all()?;
     file.persist(path)?;
     Ok(())
+}
+
+/// Development builds are left out so they never register themselves to start.
+fn set_start_at_login(app: &AppHandle, enabled: bool) -> Result<()> {
+    if cfg!(debug_assertions) {
+        return Ok(());
+    }
+    let launcher = app.autolaunch();
+    if enabled {
+        launcher.enable()
+    } else if launcher.is_enabled()? {
+        launcher.disable()
+    } else {
+        Ok(())
+    }
+    .context("Could not change whether ClipSync starts at login")
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
 }
 
 fn keychain() -> Result<keyring::Entry> {
@@ -163,6 +192,11 @@ async fn initialize(app: AppHandle, passphrase: String) -> Command<()> {
                     keychain()?
                         .set_password(&encoded)
                         .context("Could not save the key in the OS keychain")?;
+                    // Only on first setup, so a later choice in Windows is respected.
+                    let start = state.settings.lock().unwrap().start_at_login;
+                    if let Err(error) = set_start_at_login(&app, start) {
+                        eprintln!("{error:#}");
+                    }
                     key
                 }
             };
@@ -182,8 +216,14 @@ fn with_store<T>(state: &Desktop, f: impl FnOnce(&mut Store) -> Result<T>) -> Re
 }
 
 #[tauri::command]
-fn search(state: State<'_, Desktop>, query: String) -> Command<Vec<Item>> {
-    result(with_store(&state, |store| store.list(&query, 150)))
+fn search(state: State<'_, Desktop>, query: String, pinned: bool) -> Command<Vec<Item>> {
+    result(with_store(&state, |store| {
+        if pinned {
+            store.list_pinned(&query, 150)
+        } else {
+            store.list(&query, 150)
+        }
+    }))
 }
 
 #[derive(Serialize)]
@@ -274,11 +314,11 @@ fn valid_tags(tags: &[String]) -> Result<()> {
 async fn clipboard_items(app: AppHandle, limit: u32) -> Command<Vec<ClipboardItem>> {
     tauri::async_runtime::spawn_blocking(move || {
         result(with_store(&app.state::<Desktop>(), |store| {
-            let items = store.list("", limit.clamp(1, 2000))?;
+            let items = store.list_pinned_first(limit.clamp(1, 2000))?;
             items
                 .into_iter()
                 .map(|item| {
-                    let text = if item.is_secret {
+                    let text = if item.is_secret || item.kind != Kind::Text {
                         None
                     } else {
                         match store.get(&item.id)?.content {
@@ -383,6 +423,9 @@ fn save_settings(app: AppHandle, settings: Settings) -> Command<()> {
         ai::validate(&settings)?;
         let state = app.state::<Desktop>();
         let mut current = state.settings.lock().unwrap();
+        if settings.start_at_login != current.start_at_login {
+            set_start_at_login(&app, settings.start_at_login)?;
+        }
         write_atomic(
             &state.directory.join("settings.json"),
             &serde_json::to_vec_pretty(&settings)?,
@@ -426,11 +469,7 @@ fn ai_key_status() -> std::collections::HashMap<String, bool> {
 }
 
 fn show_assistant(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
+    show_main(app);
     let _ = app.emit("open-assistant", ());
 }
 
@@ -499,12 +538,7 @@ fn setup(app: &mut tauri::App) -> Result<()> {
         .tooltip("ClipSync")
         .menu(&menu)
         .on_menu_event(|app, event| match event.id.as_ref() {
-            "open" => {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
-            }
+            "open" => show_main(app),
             "ask" => show_assistant(app),
             "clipboard" => show_clipboard(app),
             "quit" => app.exit(0),
@@ -524,6 +558,7 @@ fn setup(app: &mut tauri::App) -> Result<()> {
                     return;
                 }
                 *app.state::<Desktop>().paste_target.lock().unwrap() = platform::foreground();
+                let _ = popup.emit("popup-opened", ());
                 let _ = popup.show();
                 let _ = popup.set_focus();
             }
@@ -556,11 +591,25 @@ fn setup(app: &mut tauri::App) -> Result<()> {
         *app.state::<Desktop>().capture_status.lock().unwrap() = Some(error.to_string());
     }
     sync::start(app.handle());
+
+    // Starting at login goes straight to the tray, unless the vault needs attention.
+    let ready = app.state::<Desktop>().store.lock().unwrap().is_some();
+    if !ready || !std::env::args().any(|argument| argument == HIDDEN) {
+        show_main(app.handle());
+    }
     Ok(())
 }
 
 fn main() {
     tauri::Builder::default()
+        // Must be registered first. Opening ClipSync again shows the running one.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            show_main(app)
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec![HIDDEN]),
+        ))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| Ok(setup(app)?))
         .on_window_event(|window, event| {

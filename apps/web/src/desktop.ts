@@ -30,6 +30,7 @@ export interface Settings {
   provider: Provider
   apiBase: string
   apiModel: string
+  startAtLogin: boolean
 }
 
 export type Provider = 'ollama' | 'deepseek' | 'openai' | 'openrouter' | 'groq' | 'custom'
@@ -58,7 +59,7 @@ export const desktop = {
   pauseSync: (paused: boolean) => invoke<void>('pause_sync', { paused }),
   status: () => invoke<Status>('status'),
   initialize: (passphrase: string) => invoke<void>('initialize', { passphrase }),
-  search: (query: string) => invoke<Clip[]>('search', { query }),
+  search: (query: string, pinned: boolean) => invoke<Clip[]>('search', { query, pinned }),
   preview: (id: string) => invoke<Preview>('preview', { id }),
   copy: (id: string, paste: boolean) => invoke<void>('copy', { id, paste }),
   keep: (id: string, kept: boolean) => invoke<void>('keep', { id, kept }),

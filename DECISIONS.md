@@ -19,3 +19,11 @@
 
 - The NAS uses an outbound HTTPS poll and a dedicated read-only relay token. PostgreSQL stores the authenticated original envelopes and a minimal sequence and item index. It retains snapshots and deletion events independently of the desktop vault.
 - Archive status, history and recovery are local commands in the container. Recovery decrypts a selected event using the existing account key. PostgreSQL stores no decrypted clip payloads. Vector indexing and NAS AI belong to a later phase.
+
+## Daily-use decisions
+
+- History is ordered by when a clip was last copied. Copying the same content again moves the existing clip to the top and keeps its ID, tags and pin. That order stays on the device and is never synced. Pinned clips have their own filter instead of always coming first.
+- Secret detection ignores IDs inside ordinary links and requires random-looking tokens to switch between letter case and digits more often than words and paths do. Links are still secret when they carry a password, a sensitive parameter or a known webhook. `crates/clip-core/secret-cases.json` tests both the Rust and phone versions. Devices reject synced clips that they consider secret, so update the desktop, phone and NAS together.
+- The popup always opens on the newest clip with an empty search. Opening ClipSync again shows the running window.
+- Start at login is turned on when the vault is created, and can be changed in Settings. Development builds never register themselves.
+- CI builds the Windows installer, installs it and drives the app with real keystrokes before publishing the artifact.
