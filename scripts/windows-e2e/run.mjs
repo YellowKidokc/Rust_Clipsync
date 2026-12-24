@@ -40,7 +40,18 @@ function launch(...args) {
   child.on('exit', (code) => console.log(`# clipsync ${args.join(' ')} exited with ${code}`))
   return child
 }
-function report() {
+async function report() {
+  const browser = await chromium.connectOverCDP('http://127.0.0.1:9222', { timeout: 5000 }).catch(() => null)
+  for (const page of browser?.contexts().flatMap((context) => context.pages()) ?? []) {
+    const state = await Promise.race([sleep(5000).then(() => 'no answer in 5 seconds'), page.evaluate(async () => ({
+      ready: document.readyState, visibility: document.visibilityState, text: document.body.innerText.slice(0, 600),
+      status: await Promise.race([
+        window.__TAURI__?.core.invoke('status').catch((error) => `error: ${error}`),
+        new Promise((resolve) => setTimeout(() => resolve('no answer'), 3000)),
+      ]),
+    })).catch((error) => error.message)])
+    console.log(`# page ${page.url()} ${JSON.stringify(state)}`)
+  }
   console.log(powershell(`Get-CimInstance Win32_Process | ? { $_.Name -match 'clipsync|msedgewebview2' } | % { "# $($_.ProcessId) $($_.Name) $($_.CommandLine)".Substring(0, [Math]::Min(700, "# $($_.ProcessId) $($_.Name) $($_.CommandLine)".Length)) }; Get-Process | ? MainWindowTitle | % { "# window: $($_.ProcessName) - $($_.MainWindowTitle)" }; Get-NetTCPConnection -State Listen | ? LocalPort -eq 9222 | % { "# port 9222 owned by $($_.OwningProcess)" }`))
 }
 async function attach() {
@@ -83,6 +94,8 @@ try {
     return target().slice(before.length)
   }
 
+  main.setDefaultTimeout(15_000)
+  main.on('pageerror', (error) => console.log(`# page error: ${error.message}`))
   await main.locator('input[name=passphrase]').fill('correct horse battery')
   await main.getByRole('button', { name: 'Create vault' }).click()
   await row(main, /.*/).first().or(main.getByText('Copy something to start your history.')).waitFor()
@@ -150,7 +163,7 @@ try {
   step('history survived a restart, and starting at login stayed in the tray')
   await browser.close()
 } catch (error) {
-  try { report() } catch (reason) { console.error(reason.message) }
+  try { await report() } catch (reason) { console.error(reason.message) }
   throw error
 } finally {
   try {
