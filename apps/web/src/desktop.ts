@@ -31,6 +31,8 @@ export interface Settings {
   apiBase: string
   apiModel: string
   startAtLogin: boolean
+  keepInTaskbar: boolean
+  blockedApps: string[]
 }
 
 export type Provider = 'ollama' | 'deepseek' | 'openai' | 'openrouter' | 'groq' | 'custom'
@@ -64,6 +66,11 @@ export const desktop = {
   copy: (id: string, paste: boolean) => invoke<void>('copy', { id, paste }),
   keep: (id: string, kept: boolean) => invoke<void>('keep', { id, kept }),
   remove: (id: string) => invoke<void>('remove', { id }),
+  setTags: (id: string, tags: string[]) => invoke<void>('set_clip_tags', { id, tags }),
+  setNote: (id: string, note: string) => invoke<void>('set_clip_note', { id, note }),
+  tags: () => invoke<[string, number][]>('tags'),
+  saveOut: (id: string) => invoke<string>('save_out', { id }),
+  combine: (ids: string[], separator: string) => invoke<void>('copy_combined', { ids, separator }),
   save: (settings: Settings) => invoke<void>('save_settings', { settings }),
   ai: (id: string, action: 'tag' | 'summarize') => invoke<void>('run_ai', { id, action }),
   chat: (request: string, messages: ChatMessage[], includeClips: number) => invoke<string>('ai_chat', { request, messages, includeClips }),

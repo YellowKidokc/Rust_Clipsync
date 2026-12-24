@@ -27,3 +27,7 @@
 - The popup always opens on the newest clip with an empty search. Opening ClipSync again shows the running window.
 - Start at login is turned on when the vault is created, and can be changed in Settings. Development builds never register themselves.
 - CI builds the Windows installer, installs it and drives the app with real keystrokes before publishing the artifact.
+- Closing the main window minimizes it to the taskbar, and starting at login does the same. **Keep ClipSync in the taskbar when I close it** in Settings switches this to the tray icon alone.
+- Search understands `tag:`, `kind:`, `app:`, `is:kept` and dates such as `yesterday`, `last week` and `June 20`. Quotes search for the words themselves. An unknown filter is searched as ordinary words.
+- **Save to disk** writes to `Downloads/ClipSync` and never replaces a file. Secret clips can't be saved to disk or combined.
+- Copies from KeePass, KeePassXC, 1Password and Bitwarden are never saved by default. The list is in Settings and works on Windows only, because other platforms don't report the source app.

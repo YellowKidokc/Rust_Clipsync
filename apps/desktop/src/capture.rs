@@ -338,7 +338,10 @@ fn report(app: &AppHandle, error: &anyhow::Error) {
 fn ingest(app: &AppHandle, source: Option<String>) -> Result<()> {
     let state = app.state::<Desktop>();
     let settings = state.settings.lock().unwrap().clone();
-    if settings.paused || state.store.lock().unwrap().is_none() {
+    if settings.paused
+        || source.as_deref().is_some_and(|app| settings.blocks(app))
+        || state.store.lock().unwrap().is_none()
+    {
         return Ok(());
     }
     let mut clipboard = state.clipboard.lock().unwrap();

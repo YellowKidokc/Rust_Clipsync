@@ -21,9 +21,10 @@ use std::{
     time::Duration,
 };
 use tauri::{
-    menu::{Menu, MenuItem},
-    tray::TrayIconBuilder,
+    menu::{CheckMenuItem, Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    Wry,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -51,6 +52,22 @@ pub struct Settings {
     /// Model name for API providers, e.g. deepseek-chat or deepseek-reasoner.
     api_model: String,
     start_at_login: bool,
+    /// Closing the window leaves a taskbar button instead of only the tray icon.
+    keep_in_taskbar: bool,
+    /// Program names whose copies are never saved, e.g. "KeePass.exe".
+    blocked_apps: Vec<String>,
+}
+
+impl Settings {
+    fn blocks(&self, source: &str) -> bool {
+        let stem = |name: &str| {
+            let name = name.trim().to_lowercase();
+            name.strip_suffix(".exe").map(str::to_owned).unwrap_or(name)
+        };
+        self.blocked_apps
+            .iter()
+            .any(|app| stem(app) == stem(source))
+    }
 }
 
 impl Default for Settings {
@@ -67,6 +84,15 @@ impl Default for Settings {
             api_base: String::new(),
             api_model: "deepseek-chat".into(),
             start_at_login: true,
+            keep_in_taskbar: true,
+            blocked_apps: [
+                "KeePass.exe",
+                "KeePassXC.exe",
+                "1Password.exe",
+                "Bitwarden.exe",
+            ]
+            .map(String::from)
+            .to_vec(),
         }
     }
 }
@@ -117,6 +143,23 @@ fn show_main(app: &AppHandle) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+    }
+}
+
+/// Close the main window to a taskbar button, or to the tray alone if the user prefers.
+fn put_away(window: &tauri::Window) {
+    let taskbar = window
+        .state::<Desktop>()
+        .settings
+        .lock()
+        .unwrap()
+        .keep_in_taskbar;
+    if taskbar && window.label() == "main" {
+        let _ = window.minimize();
+        let _ = window.show();
+        let _ = window.minimize();
+    } else {
+        let _ = window.hide();
     }
 }
 
@@ -290,6 +333,84 @@ fn remove(app: AppHandle, id: String) -> Command<()> {
     Ok(())
 }
 
+#[tauri::command]
+fn tags(state: State<'_, Desktop>) -> Command<Vec<(String, u32)>> {
+    result(with_store(&state, |store| store.tags()))
+}
+
+#[tauri::command]
+fn set_clip_note(app: AppHandle, id: String, note: String) -> Command<()> {
+    result((|| {
+        ensure!(note.chars().count() <= 20_000, "Note is too long");
+        with_store(&app.state::<Desktop>(), |store| store.set_note(&id, note))
+    })())?;
+    let _ = app.emit("clips-changed", ());
+    Ok(())
+}
+
+fn save_new(directory: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+    let name = Path::new(name)
+        .file_name()
+        .context("Invalid file name")?
+        .to_string_lossy()
+        .into_owned();
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => (stem, format!(".{extension}")),
+        _ => (name.as_str(), String::new()),
+    };
+    for number in 1..1000 {
+        let name = match number {
+            1 => format!("{stem}{extension}"),
+            _ => format!("{stem} ({number}){extension}"),
+        };
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(directory.join(name))
+        {
+            Ok(mut file) => return Ok(file.write_all(bytes)?),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(anyhow!("Too many files with that name"))
+}
+
+/// Write a clip to Downloads/ClipSync without ever replacing a file.
+#[tauri::command]
+async fn save_out(app: AppHandle, id: String) -> Command<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        result((|| {
+            let clip = with_store(&app.state::<Desktop>(), |store| store.get(&id))?;
+            ensure!(!clip.item.is_secret, "Secret clips are not saved to disk");
+            let directory = app.path().download_dir()?.join("ClipSync");
+            fs::create_dir_all(&directory)?;
+            match clip.content {
+                Content::Text(text) => save_new(&directory, "clip.txt", text.as_bytes())?,
+                Content::Files(files) => {
+                    for (name, bytes) in files {
+                        save_new(&directory, &name, &bytes)?;
+                    }
+                }
+                Content::Image {
+                    width,
+                    height,
+                    rgba,
+                } => {
+                    let image = RgbaImage::from_raw(width as u32, height as u32, rgba)
+                        .context("Invalid image")?;
+                    let mut bytes = Cursor::new(Vec::new());
+                    image.write_to(&mut bytes, ImageFormat::Png)?;
+                    save_new(&directory, "image.png", &bytes.into_inner())?;
+                }
+            }
+            Ok(directory.display().to_string())
+        })())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[derive(Serialize)]
 struct ClipboardItem {
     #[serde(flatten)]
@@ -411,6 +532,31 @@ async fn copy(window: WebviewWindow, id: String, paste: bool) -> Command<()> {
     .map_err(|error| error.to_string())?
 }
 
+/// Put several text clips on the clipboard as one block, in the order given.
+#[tauri::command]
+fn copy_combined(state: State<'_, Desktop>, ids: Vec<String>, separator: String) -> Command<()> {
+    result((|| {
+        ensure!((1..=500).contains(&ids.len()), "Select some clips first");
+        let parts = with_store(&state, |store| {
+            ids.iter()
+                .map(|id| match store.get(id)? {
+                    clip if clip.item.is_secret => Err(anyhow!("Secret clips can't be combined")),
+                    clip => match clip.content {
+                        Content::Text(text) => Ok(text),
+                        _ => Err(anyhow!("Only text clips can be combined")),
+                    },
+                })
+                .collect::<Result<Vec<_>>>()
+        })?;
+        let text = Content::Text(parts.join(&separator));
+        // Harmless pieces can still add up to something that looks like a secret.
+        let secret = text.is_secret();
+        state.clipboard.lock().unwrap().set_for_paste(text, secret)
+    })())
+}
+
+struct PauseItem(CheckMenuItem<Wry>);
+
 #[tauri::command]
 fn save_settings(app: AppHandle, settings: Settings) -> Command<()> {
     result((|| {
@@ -421,6 +567,12 @@ fn save_settings(app: AppHandle, settings: Settings) -> Command<()> {
         ollama::endpoint(&settings.ollama_url)?;
         ensure!(settings.model.len() <= 256, "Model name is too long");
         ai::validate(&settings)?;
+        ensure!(
+            settings.blocked_apps.len() <= 200
+                && settings.blocked_apps.iter().all(|app| app.len() <= 260),
+            "Too many blocked apps"
+        );
+        let paused = settings.paused;
         let state = app.state::<Desktop>();
         let mut current = state.settings.lock().unwrap();
         if settings.start_at_login != current.start_at_login {
@@ -431,6 +583,10 @@ fn save_settings(app: AppHandle, settings: Settings) -> Command<()> {
             &serde_json::to_vec_pretty(&settings)?,
         )?;
         *current = settings;
+        drop(current);
+        if let Some(item) = app.try_state::<PauseItem>() {
+            item.0.set_checked(paused)?;
+        }
         Ok(())
     })())?;
     let _ = app.emit("settings-changed", ());
@@ -466,6 +622,18 @@ fn ai_key_status() -> std::collections::HashMap<String, bool> {
         .filter(|provider| **provider != "ollama")
         .map(|provider| (provider.to_string(), ai::has_key(provider)))
         .collect()
+}
+
+/// Keep the newest clip for good, whatever app is in front.
+fn keep_newest(app: &AppHandle) -> Result<()> {
+    with_store(&app.state::<Desktop>(), |store| {
+        match store.list("", 1)?.first() {
+            Some(item) => store.set_kept(&item.id, true),
+            None => Ok(()),
+        }
+    })?;
+    let _ = app.emit("clips-changed", ());
+    Ok(())
 }
 
 fn show_assistant(app: &AppHandle) {
@@ -531,8 +699,11 @@ fn setup(app: &mut tauri::App) -> Result<()> {
         true,
         None::<&str>,
     )?;
+    let paused = app.state::<Desktop>().settings.lock().unwrap().paused;
+    let pause = CheckMenuItem::with_id(app, "pause", "Pause saving", true, paused, None::<&str>)?;
+    app.manage(PauseItem(pause.clone()));
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &board, &ask, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &board, &ask, &pause, &quit])?;
     let raw_icon = image::load_from_memory(include_bytes!("../icons/icon.png"))?.into_rgba8();
     let (width, height) = raw_icon.dimensions();
     TrayIconBuilder::new()
@@ -543,10 +714,28 @@ fn setup(app: &mut tauri::App) -> Result<()> {
         ))
         .tooltip("ClipSync")
         .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main(tray.app_handle());
+            }
+        })
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main(app),
             "ask" => show_assistant(app),
             "clipboard" => show_clipboard(app),
+            "pause" => {
+                let mut settings = app.state::<Desktop>().settings.lock().unwrap().clone();
+                settings.paused = !settings.paused;
+                if let Err(error) = save_settings(app.clone(), settings) {
+                    eprintln!("{error}");
+                }
+            }
             "quit" => app.exit(0),
             _ => {}
         })
@@ -593,15 +782,29 @@ fn setup(app: &mut tauri::App) -> Result<()> {
     {
         eprintln!("Could not register Ctrl+Alt+V: {error}");
     }
+    if let Err(error) = app
+        .global_shortcut()
+        .on_shortcut("Ctrl+Alt+K", |app, _, event| {
+            if event.state == ShortcutState::Pressed {
+                if let Err(error) = keep_newest(app) {
+                    eprintln!("{error:#}");
+                }
+            }
+        })
+    {
+        eprintln!("Could not register Ctrl+Alt+K: {error}");
+    }
     if let Err(error) = capture::start(app.handle()) {
         *app.state::<Desktop>().capture_status.lock().unwrap() = Some(error.to_string());
     }
     sync::start(app.handle());
 
-    // Starting at login goes straight to the tray, unless the vault needs attention.
+    // Starting at login stays out of the way, unless the vault needs attention.
     let ready = app.state::<Desktop>().store.lock().unwrap().is_some();
     if !ready || !std::env::args().any(|argument| argument == HIDDEN) {
         show_main(app.handle());
+    } else if let Some(window) = app.get_webview_window("main") {
+        put_away(&window.as_ref().window());
     }
     Ok(())
 }
@@ -621,7 +824,7 @@ fn main() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.hide();
+                put_away(window);
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -638,6 +841,10 @@ fn main() {
             clipboard_items,
             add_text,
             set_clip_tags,
+            set_clip_note,
+            tags,
+            save_out,
+            copy_combined,
             set_ai_key,
             ai_key_status,
             dismiss,
@@ -652,4 +859,31 @@ fn main() {
                 app.state::<Desktop>().clipboard.lock().unwrap().cleanup();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocked_apps_match_with_or_without_exe() {
+        let settings = Settings {
+            blocked_apps: vec!["keepass".into(), "Vault.exe ".into()],
+            ..Default::default()
+        };
+        assert!(settings.blocks("KeePass.exe"));
+        assert!(settings.blocks("vault"));
+        assert!(!settings.blocks("KeePassXC.exe"));
+    }
+
+    #[test]
+    fn saving_never_replaces_a_file_or_leaves_the_folder() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        for text in ["one", "two"] {
+            save_new(folder.path(), "../notes.md", text.as_bytes())?;
+        }
+        assert_eq!(fs::read(folder.path().join("notes.md"))?, b"one");
+        assert_eq!(fs::read(folder.path().join("notes (2).md"))?, b"two");
+        Ok(())
+    }
 }

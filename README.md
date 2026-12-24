@@ -4,6 +4,8 @@ ClipSync Phase 1 is an offline desktop clipboard manager. It captures text, imag
 
 Copying something you already have moves it to the top. Press **Alt+P** in the popup, or choose **Pinned**, to see only the clips you kept.
 
+**Ctrl+Alt+K** keeps the clip you just copied for good. In the main window you can filter by type or tag, search with phrases like `kind:link last week`, add tags and notes, combine several text clips into one, and save a clip back to disk. Closing the window leaves ClipSync running in the taskbar.
+
 ## Install on Windows
 
 Open the latest successful [Desktop checks](https://github.com/YellowKidokc/Rust_Clipsync/actions/workflows/desktop.yml) run while signed in to GitHub, download **ClipSync-windows-installer**, unzip it, and run the setup file. The installer isn't code-signed, so Windows may show a SmartScreen warning. ClipSync starts in the tray when you sign in. You can turn that off in **Settings**.

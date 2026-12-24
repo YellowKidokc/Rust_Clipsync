@@ -65,10 +65,12 @@ async function attach() {
 const input = spawn('powershell', ['-NoProfile', '-File', join(here, 'input.ps1')], { stdio: ['pipe', 'pipe', 'inherit'] })
 await once(input.stdout, 'data')
 async function send(line) { input.stdin.write(`${line}\n`); await once(input.stdout, 'data') }
-const VK = { ctrl: '11', shift: '10', v: '56', enter: '0D', down: '28', two: '32', alt: '12' }
+const VK = { ctrl: '11', shift: '10', v: '56', enter: '0D', down: '28', two: '32', alt: '12', k: '4B' }
 const keys = (...names) => send(`keys ${names.map((name) => VK[name]).join(' ')}`)
 
-const visible = (title) => powershell(`Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c,string t); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);'; [W.U]::IsWindowVisible([W.U]::FindWindow([NullString]::Value,'${title}'))`) === 'True'
+const windowIs = (test, title) => powershell(`Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c,string t); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);'; [W.U]::${test}([W.U]::FindWindow([NullString]::Value,'${title}')${test === 'PostMessage' ? ',0x10,0,0' : ''})`) === 'True'
+const visible = (title) => windowIs('IsWindowVisible', title)
+const minimized = (title) => visible(title) && windowIs('IsIconic', title)
 const clipboard = () => powershell('Get-Clipboard -Raw')
 const target = () => readFileSync(targetFile, 'utf8')
 
@@ -137,6 +139,38 @@ try {
   await main.getByRole('button', { name: 'Pinned' }).click()
   step('a pin did not bury the newest clip, and the Pinned filter found it')
 
+  await keys('ctrl', 'alt', 'k')
+  await until('kept with a shortcut', async () => /Kept/.test(await row(main, 'after-pin').innerHTML()))
+  step('Ctrl+Alt+K kept the newest clip')
+
+  const search = async (query, expected) => {
+    await main.getByLabel('Search clips').fill(query)
+    await until(`search ${query}`, async () => (await titles(main)).join() === expected)
+  }
+  await search('kind:file today', 'target.ps1')
+  await search('app:powershell clip-newest', 'clip-newest')
+  await search('kind:text yesterday', '')
+  await main.getByLabel('Search clips').fill('')
+  await row(main, 'clip-one').waitFor()
+  step('searched by kind, app and date')
+
+  await main.getByLabel('Select clip-one').check()
+  await main.getByLabel('Select clip-three').check()
+  await main.getByRole('button', { name: 'Copy as one' }).click()
+  await until('combined text', () => clipboard().replaceAll('\r', '') === 'clip-one\nclip-three')
+  await main.getByRole('button', { name: 'Clear' }).click()
+  step('combined two clips into one')
+
+  await row(main, 'target.ps1').click()
+  await main.getByRole('button', { name: 'Save to disk' }).click()
+  await until('file on disk', () => readFileSync(join(process.env.USERPROFILE, 'Downloads', 'ClipSync', 'target.ps1')).equals(readFileSync(join(here, 'target.ps1'))))
+  await main.getByLabel('Add a tag').fill('from test')
+  await main.getByLabel('Add a tag').press('Enter')
+  await main.getByRole('region', { name: 'Your tags' }).getByRole('button', { name: 'from test' }).click()
+  await until('tag filter', async () => (await titles(main)).join() === 'target.ps1')
+  await main.getByRole('button', { name: 'All clips' }).click()
+  step('saved a file back to disk and found it by tag')
+
   const link = 'https://claude.ai/code/session_01Dupnr5BmdeztzWouLBAydy'
   await copy(link)
   await sleep(32_000)
@@ -147,12 +181,13 @@ try {
   step('a password was masked and cleared')
   await main.screenshot({ path: join(shots, 'main.png') })
 
-  await main.evaluate(() => window.__TAURI__.core.invoke('dismiss'))
-  await until('window hides', () => !visible('ClipSync'))
+  windowIs('PostMessage', 'ClipSync') // WM_CLOSE, the X button
+  await until('window minimizes', () => minimized('ClipSync'))
+  step('closing the window left it running in the taskbar')
   const second = launch()
   const [code] = await once(second, 'exit')
   assert.equal(code, 0)
-  await until('window shows again', () => visible('ClipSync'))
+  await until('window shows again', () => visible('ClipSync') && !minimized('ClipSync'))
   step('opening it twice showed the running app')
 
   await browser.close()
@@ -161,8 +196,10 @@ try {
   app = launch('--hidden')
   ;({ browser, main } = await attach())
   await until('history after restart', async () => (await titles(main)).includes('clip-two'))
-  assert.ok(!visible('ClipSync'))
-  step('history survived a restart, and starting at login stayed in the tray')
+  await until('minimized at login', () => minimized('ClipSync'))
+  await sleep(1000)
+  assert.ok(minimized('ClipSync'))
+  step('history survived a restart, and starting at login went to the taskbar')
   await browser.close()
 } catch (error) {
   try { await report() } catch (reason) { console.error(reason.message) }

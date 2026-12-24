@@ -1,3 +1,4 @@
+mod query;
 pub mod secret;
 pub mod sync;
 
@@ -79,6 +80,17 @@ impl Content {
         }
         digest.finalize().into()
     }
+
+    /// Text that is one web address and nothing else.
+    fn is_link(&self) -> bool {
+        let Self::Text(text) = self else { return false };
+        let text = text.trim();
+        ["http://", "https://"].iter().any(|scheme| {
+            text.get(..scheme.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+                && text.len() > scheme.len()
+        }) && !text.contains(char::is_whitespace)
+    }
 }
 
 fn now() -> Result<u64> {
@@ -124,7 +136,7 @@ impl Store {
             "PRAGMA temp_store=MEMORY;
             CREATE VIRTUAL TABLE search USING fts5(id UNINDEXED, body);
             CREATE TABLE items (id TEXT PRIMARY KEY, created INTEGER, kept INTEGER, metadata TEXT,
-                used INTEGER, hash BLOB);
+                used INTEGER, hash BLOB, link INTEGER);
             CREATE INDEX items_hash ON items(hash);",
         )?;
         let mut store = Self { db, index, key };
@@ -185,13 +197,14 @@ impl Store {
         }
         index.execute(
             "INSERT OR REPLACE INTO items VALUES (?1,?2,?3,?4,
-                COALESCE((SELECT used FROM items WHERE id=?1),?2),?5)",
+                COALESCE((SELECT used FROM items WHERE id=?1),?2),?5,?6)",
             params![
                 item.id,
                 item.created_at,
                 item.kept,
                 serde_json::to_string(item)?,
-                clip.content.fingerprint(item.is_secret)
+                clip.content.fingerprint(item.is_secret),
+                !item.is_secret && clip.content.is_link()
             ],
         )?;
         Ok(())
@@ -309,23 +322,42 @@ impl Store {
     }
 
     fn select(&self, query: &str, limit: u32, filter: &str, order: &str) -> Result<Vec<Item>> {
-        let terms = query
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|s| !s.is_empty())
-            .map(|s| format!("\"{s}\"*"))
-            .collect::<Vec<_>>()
-            .join(" AND ");
+        let (matches, mut values) = query::Query::parse(query, chrono::Local::now()).sql();
+        values.push(limit.into());
         let mut stmt = self.index.prepare(&format!(
-            "SELECT metadata FROM items WHERE {filter} AND
-            (?1='' OR id IN (SELECT id FROM search WHERE search MATCH NULLIF(?1,'')))
-            ORDER BY {order} LIMIT ?2"
+            "SELECT metadata FROM items WHERE {filter} AND {matches} ORDER BY {order} LIMIT ?"
         ))?;
-        let mut rows = stmt.query(params![terms, limit])?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(values))?;
         let mut items = Vec::new();
         while let Some(row) = rows.next()? {
             items.push(serde_json::from_str(&row.get::<_, String>(0)?)?);
         }
         Ok(items)
+    }
+
+    /// Every tag in use with its number of clips, most used first.
+    pub fn tags(&self) -> Result<Vec<(String, u32)>> {
+        let mut stmt = self.index.prepare(
+            "SELECT t.value, count(*) FROM items, json_each(items.metadata,'$.tags') AS t
+            GROUP BY t.value ORDER BY count(*) DESC, t.value LIMIT 200",
+        )?;
+        let tags = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(tags)
+    }
+
+    /// Replace a clip's note.
+    pub fn set_note(&mut self, id: &str, note: String) -> Result<()> {
+        let mut clip = self.get(id)?;
+        clip.item.note = note;
+        self.save(
+            &clip,
+            sync::Fields {
+                note: true,
+                ..Default::default()
+            },
+        )
     }
 
     pub fn get(&self, id: &str) -> Result<Clip> {
@@ -496,6 +528,57 @@ mod tests {
             // The same text marked as concealed must not reuse the visible clip.
             store.capture(text("first"), None, true)?;
             assert_eq!(store.list("", 9)?.len(), 3);
+            Ok(())
+        })();
+        let _ = std::fs::remove_file(path);
+        outcome
+    }
+
+    #[test]
+    fn filters_narrow_the_history() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("clipsync-{}.sqlite", Ulid::new()));
+        let outcome = (|| {
+            let key = clip_crypto::derive(b"regression test", &[0; 16])?;
+            let mut store = Store::open(&path, key)?;
+            let recipe = store.add(
+                Content::Text("Blueberry pie recipe".into()),
+                Some("chrome.exe".into()),
+                false,
+            )?;
+            store.add(Content::Text("https://example.com/pie".into()), None, false)?;
+            store.add(
+                Content::Files(vec![("pie.md".into(), vec![1])]),
+                None,
+                false,
+            )?;
+            store.add(Content::Text("password=pie12345".into()), None, false)?;
+            store.set_tags(&recipe.id, vec!["Family Food".into(), "pie".into()])?;
+            store.set_note(&recipe.id, "from grandma".into())?;
+            store.set_kept(&recipe.id, true)?;
+            let count = |query: &str| store.list(query, 100).map(|items| items.len());
+            assert_eq!(count("pie")?, 3);
+            for query in [
+                "tag:family",
+                "tag:\"family food\"",
+                "app:chrome pie",
+                "is:kept",
+                "grandma",
+                "kind:link",
+                "KIND:Files pie",
+                "today blueberry",
+                "is:secret",
+            ] {
+                assert_eq!(count(query)?, 1, "{query}");
+            }
+            assert_eq!(count("yesterday")?, 0);
+            assert_eq!(count("today")?, 4);
+            assert_eq!(count("\"today\"")?, 0);
+            assert_eq!(count("tag:")?, 4);
+            assert_eq!(count("' OR 1=1 --")?, 0);
+            assert_eq!(
+                store.tags()?,
+                [("Family Food".into(), 1), ("pie".into(), 1)]
+            );
             Ok(())
         })();
         let _ = std::fs::remove_file(path);
