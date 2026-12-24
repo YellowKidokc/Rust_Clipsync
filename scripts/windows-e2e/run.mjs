@@ -84,7 +84,7 @@ try {
   }
   const pasteWith = async (...actions) => {
     const before = target()
-    await send('click 150 130')
+    await send('click 325 130') // right of the text, so the cursor lands at its end
     await keys('ctrl', 'shift', 'v')
     await until('popup opens', () => visible('ClipSync Quick Search'))
     await sleep(700)
