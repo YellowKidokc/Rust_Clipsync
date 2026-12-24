@@ -46,6 +46,7 @@ export interface Status {
   ready: boolean
   error: string | null
   captureError: string | null
+  ocrError: string | null
   settings: Settings
 }
 
@@ -69,6 +70,8 @@ export const desktop = {
   setTags: (id: string, tags: string[]) => invoke<void>('set_clip_tags', { id, tags }),
   setNote: (id: string, note: string) => invoke<void>('set_clip_note', { id, note }),
   tags: () => invoke<[string, number][]>('tags'),
+  imageText: (id: string) => invoke<string | null>('image_text', { id }),
+  copyImageText: (id: string) => invoke<void>('copy_image_text', { id }),
   saveOut: (id: string) => invoke<string>('save_out', { id }),
   combine: (ids: string[], separator: string) => invoke<void>('copy_combined', { ids, separator }),
   save: (settings: Settings) => invoke<void>('save_settings', { settings }),

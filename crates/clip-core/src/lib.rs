@@ -93,6 +93,10 @@ impl Content {
     }
 }
 
+fn ocr_context(id: &str) -> Vec<u8> {
+    format!("ocr:{id}").into_bytes()
+}
+
 fn now() -> Result<u64> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64)
 }
@@ -128,7 +132,8 @@ impl Store {
         db.execute_batch(
             "PRAGMA secure_delete=ON;
             CREATE TABLE IF NOT EXISTS clips (id TEXT PRIMARY KEY, body BLOB NOT NULL);
-            CREATE TABLE IF NOT EXISTS recent (id TEXT PRIMARY KEY, used INTEGER NOT NULL);",
+            CREATE TABLE IF NOT EXISTS recent (id TEXT PRIMARY KEY, used INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS ocr (id TEXT PRIMARY KEY, body BLOB NOT NULL);",
         )?;
         db.execute_batch(sync::SCHEMA)?;
         let index = Connection::open_in_memory()?;
@@ -137,9 +142,26 @@ impl Store {
             CREATE VIRTUAL TABLE search USING fts5(id UNINDEXED, body);
             CREATE TABLE items (id TEXT PRIMARY KEY, created INTEGER, kept INTEGER, metadata TEXT,
                 used INTEGER, hash BLOB, link INTEGER);
-            CREATE INDEX items_hash ON items(hash);",
+            CREATE INDEX items_hash ON items(hash);
+            CREATE TABLE ocr (id TEXT PRIMARY KEY, text TEXT NOT NULL);",
         )?;
         let mut store = Self { db, index, key };
+        // Before the clips, because indexing a clip looks up its picture text.
+        let mut query = store.db.prepare("SELECT id, body FROM ocr")?;
+        let mut rows = query.query([])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            // Text that can't be opened is only a cache, so it is read again.
+            let opened =
+                clip_crypto::open(&store.key, &ocr_context(&id), &row.get::<_, Vec<u8>>(1)?);
+            if let Some(text) = opened.ok().and_then(|text| String::from_utf8(text).ok()) {
+                store
+                    .index
+                    .execute("INSERT INTO ocr VALUES (?1,?2)", params![id, text])?;
+            }
+        }
+        drop(rows);
+        drop(query);
         let mut query = store.db.prepare("SELECT id, body FROM clips")?;
         let mut rows = query.query([])?;
         while let Some(row) = rows.next()? {
@@ -183,12 +205,13 @@ impl Store {
                 Content::Image { .. } => "image".into(),
             };
             let searchable = format!(
-                "{} {} {} {} {}",
+                "{} {} {} {} {} {}",
                 item.title,
                 item.tags.join(" "),
                 item.note,
                 item.source_app.as_deref().unwrap_or_default(),
-                body
+                body,
+                Self::picture_text(index, &item.id)?.unwrap_or_default()
             );
             index.execute(
                 "INSERT INTO search VALUES (?1,?2)",
@@ -208,6 +231,57 @@ impl Store {
             ],
         )?;
         Ok(())
+    }
+
+    fn picture_text(index: &Connection, id: &str) -> Result<Option<String>> {
+        Ok(index
+            .query_row("SELECT text FROM ocr WHERE id=?1", [id], |row| row.get(0))
+            .optional()?)
+    }
+
+    /// The newest picture or file whose text hasn't been read yet.
+    pub fn next_unread(&self) -> Result<Option<String>> {
+        Ok(self
+            .index
+            .query_row(
+                "SELECT id FROM items WHERE json_extract(metadata,'$.kind')<>'text'
+                AND json_extract(metadata,'$.is_secret')=0 AND id NOT IN (SELECT id FROM ocr)
+                ORDER BY used DESC, id DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Text found in a clip's pictures. None means it hasn't been read yet.
+    pub fn image_text(&self, id: &str) -> Result<Option<String>> {
+        Self::picture_text(&self.index, id)
+    }
+
+    /// Remember the text found in a clip's pictures. It stays on this device, encrypted.
+    /// Lines that look like secrets are dropped.
+    pub fn set_image_text(&mut self, id: &str, text: &str) -> Result<()> {
+        let clip = self.get(id)?;
+        anyhow::ensure!(!clip.item.is_secret, "Secret clips are not searchable");
+        let secret = |text: &str| Content::Text(text.into()).is_secret();
+        let mut text = text
+            .lines()
+            .filter(|line| !secret(line))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if secret(&text) {
+            text.clear();
+        }
+        let sealed = clip_crypto::seal(&self.key, &ocr_context(id), text.as_bytes())?;
+        self.db.execute(
+            "INSERT OR REPLACE INTO ocr VALUES (?1,?2)",
+            params![id, sealed],
+        )?;
+        self.index.execute(
+            "INSERT OR REPLACE INTO ocr VALUES (?1,?2)",
+            params![id, text],
+        )?;
+        Self::index(&self.index, &clip)
     }
 
     fn save(&mut self, clip: &Clip, fields: sync::Fields) -> Result<()> {
@@ -445,6 +519,7 @@ impl Store {
     fn unindex(index: &Connection, id: &str) -> Result<()> {
         index.execute("DELETE FROM search WHERE id=?1", [id])?;
         index.execute("DELETE FROM items WHERE id=?1", [id])?;
+        index.execute("DELETE FROM ocr WHERE id=?1", [id])?;
         Ok(())
     }
 
@@ -453,6 +528,7 @@ impl Store {
         let memory = self.index.transaction()?;
         disk.execute("DELETE FROM clips WHERE id=?1", [id])?;
         disk.execute("DELETE FROM recent WHERE id=?1", [id])?;
+        disk.execute("DELETE FROM ocr WHERE id=?1", [id])?;
         sync::record_delete(&disk, &self.key, id)?;
         Self::unindex(&memory, id)?;
         disk.commit()?;
@@ -579,6 +655,46 @@ mod tests {
                 store.tags()?,
                 [("Family Food".into(), 1), ("pie".into(), 1)]
             );
+            Ok(())
+        })();
+        let _ = std::fs::remove_file(path);
+        outcome
+    }
+
+    #[test]
+    fn picture_text_is_searchable_encrypted_and_deleted_with_the_clip() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("clipsync-{}.sqlite", Ulid::new()));
+        let outcome = (|| {
+            let key = clip_crypto::derive(b"regression test", &[0; 16])?;
+            let mut store = Store::open(&path, key.clone())?;
+            let picture = store.add(
+                Content::Image {
+                    width: 1,
+                    height: 1,
+                    rgba: vec![0; 4],
+                },
+                None,
+                false,
+            )?;
+            store.add(Content::Text("words".into()), None, false)?;
+            assert_eq!(store.next_unread()?.as_deref(), Some(picture.id.as_str()));
+            assert_eq!(store.image_text(&picture.id)?, None);
+            store.set_image_text(&picture.id, "Zebra receipt\npassword: hunter2 xyz\nTotal")?;
+            assert_eq!(store.next_unread()?, None);
+            store.set_tags(&picture.id, vec!["bills".into()])?;
+            drop(store);
+            let file = std::fs::read(&path)?;
+            assert!(!file.windows(5).any(|bytes| bytes == b"Zebra"));
+            let mut store = Store::open(&path, key)?;
+            assert_eq!(store.next_unread()?, None);
+            assert_eq!(store.list("zebra tag:bills kind:image total", 9)?.len(), 1);
+            assert!(store.list("hunter2", 9)?.is_empty());
+            store.delete(&picture.id)?;
+            assert_eq!(store.image_text(&picture.id)?, None);
+            let left: u32 = store
+                .db
+                .query_row("SELECT count(*) FROM ocr", [], |row| row.get(0))?;
+            assert_eq!(left, 0);
             Ok(())
         })();
         let _ = std::fs::remove_file(path);

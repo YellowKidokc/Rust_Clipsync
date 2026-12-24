@@ -2,6 +2,7 @@
 
 mod ai;
 mod capture;
+mod ocr;
 mod ollama;
 mod platform;
 mod sync;
@@ -104,6 +105,7 @@ struct Desktop {
     clipboard: Mutex<ClipboardState>,
     open_error: Mutex<Option<String>>,
     capture_status: Mutex<Option<String>>,
+    ocr_error: Mutex<Option<String>>,
     paste_target: Mutex<isize>,
     sync: sync::SyncState,
     _lock: File,
@@ -187,6 +189,7 @@ struct Status {
     ready: bool,
     error: Option<String>,
     capture_error: Option<String>,
+    ocr_error: Option<String>,
     settings: Settings,
 }
 
@@ -196,6 +199,7 @@ fn status(state: State<'_, Desktop>) -> Status {
         ready: state.store.lock().unwrap().is_some(),
         error: state.open_error.lock().unwrap().clone(),
         capture_error: state.capture_status.lock().unwrap().clone(),
+        ocr_error: state.ocr_error.lock().unwrap().clone(),
         settings: state.settings.lock().unwrap().clone(),
     }
 }
@@ -346,6 +350,23 @@ fn set_clip_note(app: AppHandle, id: String, note: String) -> Command<()> {
     })())?;
     let _ = app.emit("clips-changed", ());
     Ok(())
+}
+
+/// Words found in a picture. None while it is still waiting to be read.
+#[tauri::command]
+fn image_text(state: State<'_, Desktop>, id: String) -> Command<Option<String>> {
+    result(with_store(&state, |store| store.image_text(&id)))
+}
+
+#[tauri::command]
+fn copy_image_text(state: State<'_, Desktop>, id: String) -> Command<()> {
+    result((|| {
+        let text = with_store(&state, |store| store.image_text(&id))?
+            .filter(|text| !text.is_empty())
+            .context("No text was found in this picture")?;
+        let mut clipboard = state.clipboard.lock().unwrap();
+        clipboard.set_for_paste(Content::Text(text), false)
+    })())
 }
 
 fn save_new(directory: &Path, name: &str, bytes: &[u8]) -> Result<()> {
@@ -679,6 +700,7 @@ fn setup(app: &mut tauri::App) -> Result<()> {
         clipboard: ClipboardState::new()?,
         open_error: Mutex::new(error),
         capture_status: Mutex::new(None),
+        ocr_error: Mutex::new(None),
         paste_target: Mutex::new(0),
         sync,
         _lock: lock,
@@ -797,6 +819,7 @@ fn setup(app: &mut tauri::App) -> Result<()> {
     if let Err(error) = capture::start(app.handle()) {
         *app.state::<Desktop>().capture_status.lock().unwrap() = Some(error.to_string());
     }
+    ocr::start(app.handle());
     sync::start(app.handle());
 
     // Starting at login stays out of the way, unless the vault needs attention.
@@ -844,6 +867,8 @@ fn main() {
             set_clip_note,
             tags,
             save_out,
+            image_text,
+            copy_image_text,
             copy_combined,
             set_ai_key,
             ai_key_status,

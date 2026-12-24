@@ -5,7 +5,7 @@
 - First run derives the key from a passphrase and stores the key in the OS keychain. The vault opens automatically while the OS keychain is available. The app can retry after the keychain is unlocked. There is no passphrase recovery UI.
 - The background watcher reads the clipboard. Explicit paste and copy actions write to it. Detected secrets are cleared after 30 seconds if the clipboard still holds the watched entry. Windows checks the clipboard sequence under the clipboard lock. macOS and Linux compare the current contents before clearing. This does not remove copies held by other apps or the operating system's clipboard history. Detection is heuristic and supports known credentials, labeled passwords, high-entropy tokens, card numbers, and supported concealment markers.
 - Windows records the foreground executable when capture fires, when available. Linux hotkeys, capture, and paste target X11. macOS polls the pasteboard change counter and may need Accessibility permission for simulated paste.
-- Explicit file copy or paste restores captured bytes to private temporary directories for the life of the app session, so the receiving application can read them. Secret file clips stay masked and cannot be restored through this mechanism. Folder capture, OCR, and foreground-app attribution on Linux and macOS are deferred.
+- Explicit file copy or paste restores captured bytes to private temporary directories for the life of the app session, so the receiving application can read them. Secret file clips stay masked and cannot be restored through this mechanism. Folder capture and foreground-app attribution on Linux and macOS are deferred.
 - Ollama actions accept non-secret text clips and HTTP loopback URLs only. Tags and summaries save to the selected clip. Manual triggering is the only enabled run mode.
 
 ## Phase 2 decisions
@@ -31,3 +31,4 @@
 - Search understands `tag:`, `kind:`, `app:`, `is:kept` and dates such as `yesterday`, `last week` and `June 20`. Quotes search for the words themselves. An unknown filter is searched as ordinary words.
 - **Save to disk** writes to `Downloads/ClipSync` and never replaces a file. Secret clips can't be saved to disk or combined.
 - Copies from KeePass, KeePassXC, 1Password and Bitwarden are never saved by default. The list is in Settings and works on Windows only, because other platforms don't report the source app.
+- Words in pictures are read on the device with the text recognition built into Windows, including pictures copied as files. The text is stored encrypted, is never synced or sent to the AI features, and is deleted with the clip. Lines that look like secrets are dropped. Pictures already in the history are read in the background, newest first. Other platforms don't read pictures yet.

@@ -115,6 +115,18 @@ try {
   await until('capture a file', async () => (await titles(main))[0] === 'target.ps1')
   step('captured text, an image and a file')
 
+  // The way a screenshot arrives: a picture with words in it, and nothing else.
+  powershell("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=New-Object Drawing.Bitmap 640,160; $g=[Drawing.Graphics]::FromImage($b); $g.Clear('White'); $g.DrawString(\"Grocery receipt`nTotal 42 dollars\",(New-Object Drawing.Font 'Segoe UI',24),[Drawing.Brushes]::Black,10,10); [Windows.Forms.Clipboard]::SetImage($b)")
+  await until('capture a screenshot', async () => (await titles(main))[0].startsWith('Image 640'))
+  await main.getByLabel('Search clips').fill('grocery dollars')
+  await until('find a screenshot by its words', async () => (await titles(main)).join().startsWith('Image 640'), 30_000)
+  await main.getByRole('button', { name: 'Copy words' }).click()
+  await until('words on the clipboard', () => /grocery receipt\s+total 42 dollars/i.test(clipboard()))
+  await main.screenshot({ path: join(shots, 'picture.png') })
+  await main.getByLabel('Search clips').fill('')
+  await row(main, 'target.ps1').waitFor()
+  step('found a screenshot by the words in it and copied them')
+
   await copy('clip-one')
   assert.equal((await titles(main)).filter((title) => title === 'clip-one').length, 1)
   step('copying the same text again moved it to the top without a duplicate')

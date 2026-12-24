@@ -24,6 +24,7 @@ const separators = { 'New line': '\n', 'Blank line': '\n\n', 'Comma': ', ', 'Spa
 const searchHelp = [
   ['yesterday, last week, June 20', 'when you copied it'],
   ['kind:link, kind:image, kind:file', 'what it is'],
+  ['kind:image receipt', 'words inside a screenshot'],
   ['app:chrome', 'where it came from'],
   ['tag:recipes', 'your tags'],
   ['is:kept', 'only clips you kept'],
@@ -36,7 +37,7 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 
-function SettingsForm({ initial, save }: { initial: Settings; save: (settings: Settings) => Promise<void> }) {
+function SettingsForm({ initial, ocrError, save }: { initial: Settings; ocrError: string | null; save: (settings: Settings) => Promise<void> }) {
   const [settings, setSettings] = useState(initial)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -76,6 +77,7 @@ function SettingsForm({ initial, save }: { initial: Settings; save: (settings: S
             {label}
           </label>
         ))}
+        <p className="text-xs text-muted-foreground">{ocrError ? `Pictures aren't searchable by their words: ${ocrError}.` : 'Words in pictures are read on this computer, so you can search for them.'}</p>
         <label className="block space-y-1 text-sm">
           <span>Maximum clip size (MiB)</span>
           <Input type="number" required min="1" max="64" value={settings.maxBytes / 1048576}
@@ -265,6 +267,26 @@ function ClipPreview({ preview }: { preview: Preview | null }) {
     case 'secret':
       return <p className="flex items-center gap-2 text-sm text-muted-foreground"><LockKeyhole size={16} /> Secret content is masked.</p>
   }
+}
+
+function PictureText({ id, version, copy }: { id: string; version: number; copy: () => void }) {
+  const [text, setText] = useState<string | null>()
+  useEffect(() => {
+    let stale = false
+    void desktop.imageText(id).then((value) => { if (!stale) setText(value) }).catch(() => {})
+    return () => { stale = true }
+  }, [id, version])
+  if (text === undefined) return null
+  if (!text) return <p className="mt-3 text-xs text-muted-foreground">{text === null ? 'Reading the words in this picture…' : 'No searchable words in this picture.'}</p>
+  return (
+    <section aria-label="Text in picture" className="mt-3 rounded-md border p-3 text-sm">
+      <div className="mb-2 flex items-center justify-between">
+        <h2 className="text-xs font-medium text-muted-foreground">Words in this picture</h2>
+        <Button size="sm" variant="ghost" onClick={copy}>Copy words</Button>
+      </div>
+      <p className="max-h-48 overflow-auto whitespace-pre-wrap break-words">{text}</p>
+    </section>
+  )
 }
 
 function Details({ clip, act }: { clip: Clip; act: (action: string, run: () => Promise<void>) => Promise<void> }) {
@@ -550,7 +572,7 @@ function DesktopContent() {
           <Assistant settings={status.settings} focusKey={assistantFocus} />
         ) : view === 'settings' ? (
           <div className="overflow-auto p-4">
-            <SettingsForm key={JSON.stringify([status.settings.paused, status.settings.blockedApps])} initial={status.settings} save={async (settings) => {
+            <SettingsForm key={JSON.stringify([status.settings.paused, status.settings.blockedApps])} initial={status.settings} ocrError={status.ocrError} save={async (settings) => {
               setError('')
               try { await desktop.save(settings) } catch (reason) { setError(errorMessage(reason)); throw reason }
             }} />
@@ -625,6 +647,8 @@ function DesktopContent() {
                     {new Date(active.created_at).toLocaleString()}{active.source_app ? ` · ${active.source_app}` : ''}
                   </p>}
                   <ClipPreview preview={display && display.id === activeId ? display.preview : null} />
+                  {active?.kind === 'image' && !active.is_secret && !popup && !status.ocrError && <PictureText key={`text-${active.id}`} id={active.id} version={version}
+                    copy={() => void act('copy', async () => { await desktop.copyImageText(active.id); setMessage('Copied the words') })} />}
                   {active && !popup && <Details key={active.id} clip={active} act={act} />}
                 </div>
                 {active && (
