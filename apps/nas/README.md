@@ -40,6 +40,21 @@ The NAS archive polls the relay over an outbound HTTPS connection and stores the
 
 If the relay or database goes offline, the service retries and resumes from its last committed sequence. The database is bound to one relay origin and sync account. Changing accounts requires a separate database. The container supports Linux hosts that can build its official base images, including x86-64 and ARM64.
 
+## Archive web page and AI chat
+
+The `web` service serves a password-protected page at `http://YOUR-NAS-IP:8686`. You can search your entire history there, including clips you deleted on your devices, view images, copy text, and chat with an AI about everything you've copied. Relevant clips are found automatically and sent along with your question, and the replies stream in as they're written.
+
+Add two files to the same private directory as the other credentials:
+
+| File | Value |
+| --- | --- |
+| `web-password` | A password of at least 10 characters for the page |
+| `ai-key` | Your DeepSeek API key. Leave the file empty to use a local model with no key |
+
+DeepSeek with `deepseek-chat` is the default. Any OpenAI-compatible endpoint works. For example, to use Ollama on the NAS instead, set `CLIPSYNC_AI_BASE=http://ollama-host:11434/v1` and `CLIPSYNC_AI_MODEL=llama3.2`, and leave `ai-key` empty. Use `deepseek-reasoner` only if you are willing to wait longer for answers.
+
+The page has no TLS, so keep it on your home network: don't port-forward 8686 on your router. To restrict it to one network interface, set `CLIPSYNC_WEB_BIND` to the NAS's LAN IP. For access away from home, put it behind Synology's reverse proxy with HTTPS, or use a VPN such as Tailscale. Sessions last 12 hours. Wrong passwords are slowed down. Only the page itself can make changes, because a custom header is required on top of SameSite cookies. The web service only reads the archive and never writes to the relay. Any text you send to an AI provider leaves your network. Clips that were detected as secrets never reach the archive in the first place.
+
 ## Find and recover a clip
 
 ```sh

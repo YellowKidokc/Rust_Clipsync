@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipSync Archive</title>
+<style>
+:root{color-scheme:dark;--bg:#0f172a;--card:#1e293b;--line:#334155;--fg:#e2e8f0;--mute:#94a3b8;--accent:#38bdf8;--warn:#f59e0b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif;height:100vh;display:flex;flex-direction:column}
+input,textarea,button{font:inherit}input,textarea{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+button{background:var(--accent);color:#04111d;border:0;border-radius:8px;padding:8px 12px;font-weight:600;cursor:pointer}button.ghost{background:none;color:var(--mute);border:1px solid var(--line)}
+header{display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}header h1{font-size:16px;margin:0 8px 0 0}
+#q{flex:1;max-width:520px}.mute{color:var(--mute);font-size:12px}
+#app{flex:1;display:grid;grid-template-columns:minmax(260px,1fr) minmax(300px,1.3fr) minmax(320px,1.2fr);min-height:0}
+#list,#detail,#chat{overflow:auto;border-right:1px solid var(--line)}#list>div{padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer}
+#list>div:hover,#list>div.sel{background:var(--card)}.t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.del{color:var(--warn);font-size:11px;margin-left:6px}
+#detail{padding:14px}pre{white-space:pre-wrap;word-break:break-word;background:var(--card);padding:12px;border-radius:8px}img{max-width:100%;border-radius:8px}
+#chat{display:flex;flex-direction:column;border-right:0}#msgs{flex:1;overflow:auto;padding:12px}.m{margin:8px 0;padding:8px 10px;border-radius:10px;white-space:pre-wrap;word-break:break-word}
+.user{background:var(--accent);color:#04111d;margin-left:15%}.assistant{background:var(--card);margin-right:5%}
+#chatform{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line)}#chatform textarea{flex:1;resize:none}
+[hidden]{display:none!important}#login{margin:15vh auto;width:320px;display:flex;flex-direction:column;gap:10px}.err{color:#f87171}
+@media(max-width:900px){#app{grid-template-columns:1fr}#detail{display:none}}
+</style>
+</head>
+<body>
+<form id="login" hidden>
+  <h1>ClipSync Archive</h1>
+  <input id="pw" type="password" placeholder="Password" autocomplete="current-password" autofocus>
+  <button>Log in</button><div id="loginerr" class="err"></div>
+</form>
+<template id="main">
+  <header>
+    <h1>ClipSync Archive</h1>
+    <input id="q" type="search" placeholder="Search everything you've ever copied">
+    <label class="mute"><input id="showdel" type="checkbox"> include deleted</label>
+    <span id="count" class="mute"></span>
+    <button class="ghost" id="logout">Log out</button>
+  </header>
+  <div id="app">
+    <div id="list"></div>
+    <div id="detail"><p class="mute">Select a clip.</p></div>
+    <div id="chat">
+      <div id="msgs"><p class="mute" id="aihint"></p></div>
+      <form id="chatform"><textarea id="ask" rows="2" placeholder="Ask about your clipboard history (Enter to send)"></textarea><button>Send</button></form>
+    </div>
+  </div>
+</template>
+<script>
+const $ = (id) => document.getElementById(id)
+const api = (path, opts = {}) => fetch(path, { ...opts, headers: { 'X-ClipSync': '1', 'Content-Type': 'application/json', ...(opts.headers || {}) } })
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+let history = [], timer
+
+async function start() {
+  const r = await api('/api/clips?q=')
+  if (r.status === 401) return showLogin()
+  document.body.append($('main').content.cloneNode(true))
+  $('q').oninput = () => { clearTimeout(timer); timer = setTimeout(load, 200) }
+  $('showdel').onchange = load
+  $('logout').onclick = async () => { await api('/api/logout', { method: 'POST' }); location.reload() }
+  $('chatform').onsubmit = (e) => { e.preventDefault(); send() }
+  $('ask').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }
+  render(await r.json())
+}
+
+function showLogin() {
+  $('login').hidden = false
+  $('login').onsubmit = async (e) => {
+    e.preventDefault()
+    const r = await api('/api/login', { method: 'POST', body: JSON.stringify({ password: $('pw').value }) })
+    if (r.ok) location.reload(); else $('loginerr').textContent = (await r.json()).error
+  }
+}
+
+async function load() {
+  const r = await api(`/api/clips?q=${encodeURIComponent($('q').value)}&deleted=${$('showdel').checked ? 1 : 0}`)
+  if (r.ok) render(await r.json())
+}
+
+function render(data) {
+  $('count').textContent = `${data.total} clips archived · ${data.deleted} deleted on devices`
+  $('aihint').textContent = data.ai ? 'Ask anything. Relevant clips are found and sent to the AI automatically.' : 'AI chat is off. Set CLIPSYNC_AI_KEY_FILE to turn it on.'
+  $('list').innerHTML = data.clips.map((c) => `<div data-id="${esc(c.id)}" data-kind="${esc(c.kind)}">
+    <div class="t">${c.kind === 'image' ? '🖼 ' : c.kind === 'file' ? '📄 ' : ''}${esc(c.title || c.preview)}${c.deleted ? '<span class="del">deleted</span>' : ''}</div>
+    <div class="mute">${new Date(c.created).toLocaleString()} · ${esc(c.source || 'unknown app')}${c.tags.length ? ' · #' + c.tags.map(esc).join(' #') : ''}</div></div>`).join('') || '<p class="mute" style="padding:12px">No clips match.</p>'
+  for (const el of $('list').children) el.onclick = () => show(el)
+}
+
+async function show(el) {
+  for (const s of document.querySelectorAll('#list .sel')) s.classList.remove('sel')
+  el.classList.add('sel')
+  const id = el.dataset.id, d = $('detail')
+  if (el.dataset.kind === 'image') { d.innerHTML = `<img src="/api/clip/${encodeURIComponent(id)}" alt="">`; return }
+  const data = await (await api(`/api/clip/${encodeURIComponent(id)}`)).json()
+  if (data.text !== undefined) {
+    d.innerHTML = `<button id="cp">Copy</button><pre></pre>`
+    d.querySelector('pre').textContent = data.text
+    $('cp').onclick = () => navigator.clipboard.writeText(data.text)
+  } else d.innerHTML = '<ul>' + data.files.map((f) => `<li>${esc(f.name)} <span class="mute">${f.size} bytes</span></li>`).join('') + '</ul>'
+}
+
+function bubble(role, text) {
+  const el = document.createElement('div'); el.className = 'm ' + role; el.textContent = text
+  $('msgs').append(el); el.scrollIntoView(); return el
+}
+
+async function send() {
+  const text = $('ask').value.trim(); if (!text) return
+  $('ask').value = ''
+  history.push({ role: 'user', content: text }); bubble('user', text)
+  const out = bubble('assistant', '…')
+  const r = await api('/api/chat', { method: 'POST', body: JSON.stringify({ messages: history.slice(-30), include_deleted: $('showdel').checked }) })
+  if (!r.ok) { out.textContent = 'Error: ' + (await r.text()); return }
+  const reader = r.body.getReader(), dec = new TextDecoder(); let reply = ''
+  for (;;) { const { done, value } = await reader.read(); if (done) break; reply += dec.decode(value, { stream: true }); out.textContent = reply; out.scrollIntoView() }
+  history.push({ role: 'assistant', content: reply })
+}
+start()
+</script>
+</body>
+</html>

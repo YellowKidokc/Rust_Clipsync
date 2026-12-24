@@ -14,6 +14,8 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+mod web;
+
 const SCHEMA: &str = include_str!("schema.sql");
 
 struct Archive {
@@ -330,6 +332,7 @@ fn run() -> Result<()> {
     match args.as_slice() {
         [] => sync_loop(),
         [command] if command == "run" => sync_loop(),
+        [command] if command == "serve" => web::serve(),
         [command] if command == "once" => {
             let mut archive = Archive::connect()?;
             Relay::new(&archive)?.pull(&mut archive)
@@ -348,7 +351,7 @@ fn run() -> Result<()> {
             Archive::connect()?.history(after.parse()?, Some(item))
         }
         [command, seq] if command == "export" => Archive::connect()?.export(seq.parse()?),
-        _ => bail!("Usage: clipsync-nas [run | once | status | history [after [item]] | export <sequence>]"),
+        _ => bail!("Usage: clipsync-nas [run | serve | once | status | history [after [item]] | export <sequence>]"),
     }
 }
 

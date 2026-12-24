@@ -4,9 +4,9 @@
   "type": "module",
   "scripts": {
     "types": "wrangler types",
-    "check": "npm run types && tsc --noEmit",
-    "dev": "wrangler dev --port 8787",
-    "test": "node scripts/test-relay.mjs"
+    "check": "mkdir -p public && npm run types && tsc --noEmit",
+    "dev": "mkdir -p public && wrangler dev --port 8787",
+    "test": "mkdir -p public && node scripts/test-relay.mjs"
   },
   "devDependencies": {
     "typescript": "~5.9.3",
