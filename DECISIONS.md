@@ -32,3 +32,4 @@
 - **Save to disk** writes to `Downloads/ClipSync` and never replaces a file. Secret clips can't be saved to disk or combined.
 - Copies from KeePass, KeePassXC, 1Password and Bitwarden are never saved by default. The list is in Settings and works on Windows only, because other platforms don't report the source app.
 - Words in pictures are read on the device with the text recognition built into Windows, including pictures copied as files. The text is stored encrypted, is never synced or sent to the AI features, and is deleted with the clip. Lines that look like secrets are dropped. Pictures already in the history are read in the background, newest first. Other platforms don't read pictures yet.
+- Capture waits until the clipboard has been quiet for 120 ms. Reading it sooner can make the program that is copying fail with a "clipboard busy" error.

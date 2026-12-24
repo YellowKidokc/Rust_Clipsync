@@ -109,7 +109,8 @@ try {
   step('registered to start with Windows')
 
   for (const text of ['clip-one', 'clip-two', 'clip-three']) await copy(text)
-  powershell("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; [Windows.Forms.Clipboard]::SetImage((New-Object Drawing.Bitmap 64,48))")
+  // Repeated, because reading the clipboard too early makes some of these copies fail.
+  powershell("$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms,System.Drawing; 1..25 | % { [Windows.Forms.Clipboard]::SetImage((New-Object Drawing.Bitmap 64,48)); Start-Sleep -Milliseconds 250 }")
   await until('capture an image', async () => (await titles(main))[0].startsWith('Image 64'))
   powershell(`Set-Clipboard -Path '${join(here, 'target.ps1')}'`)
   await until('capture a file', async () => (await titles(main))[0] === 'target.ps1')
