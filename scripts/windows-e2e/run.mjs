@@ -28,9 +28,20 @@ async function until(what, check, timeout = 20_000) {
 }
 const step = (text) => console.log(`ok - ${text}`)
 
+// WebView2 accepts extra arguments from the environment or from policy. Set both.
+const DEBUG = '--remote-debugging-port=9222'
+for (const hive of ['HKCU', 'HKLM']) {
+  execFileSync('reg', ['add', `${hive}\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments`,
+    '/v', 'clipsync.exe', '/t', 'REG_SZ', '/d', DEBUG, '/f'], { stdio: 'ignore' })
+}
 function launch(...args) {
-  return spawn(exe, args, { stdio: 'ignore',
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9222' } })
+  const child = spawn(exe, args, { stdio: ['ignore', 'inherit', 'inherit'],
+    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: DEBUG } })
+  child.on('exit', (code) => console.log(`# clipsync ${args.join(' ')} exited with ${code}`))
+  return child
+}
+function report() {
+  console.log(powershell(`Get-CimInstance Win32_Process | ? { $_.Name -match 'clipsync|msedgewebview2' } | % { "# $($_.ProcessId) $($_.Name) $($_.CommandLine)".Substring(0, [Math]::Min(700, "# $($_.ProcessId) $($_.Name) $($_.CommandLine)".Length)) }; Get-Process | ? MainWindowTitle | % { "# window: $($_.ProcessName) - $($_.MainWindowTitle)" }; Get-NetTCPConnection -State Listen | ? LocalPort -eq 9222 | % { "# port 9222 owned by $($_.OwningProcess)" }`))
 }
 async function attach() {
   const browser = await until('connect to the app', () => chromium.connectOverCDP('http://127.0.0.1:9222'))
@@ -138,6 +149,9 @@ try {
   assert.ok(!visible('ClipSync'))
   step('history survived a restart, and starting at login stayed in the tray')
   await browser.close()
+} catch (error) {
+  try { report() } catch (reason) { console.error(reason.message) }
+  throw error
 } finally {
   try {
     powershell(`Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save('${join(process.cwd(), shots, 'desktop.png')}')`)
