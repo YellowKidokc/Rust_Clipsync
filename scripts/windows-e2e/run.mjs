@@ -58,8 +58,8 @@ async function attach() {
   const browser = await until('connect to the app', () => chromium.connectOverCDP('http://127.0.0.1:9222'))
   const pages = () => browser.contexts().flatMap((context) => context.pages())
   const main = await until('main window', () => pages().find((page) => /(\/|index\.html)$/.test(page.url())))
-  const popup = await until('popup window', () => pages().find((page) => page.url().includes('?popup')))
-  return { browser, main, popup }
+  await until('popup window', () => pages().find((page) => page.url().includes('?popup')))
+  return { browser, main }
 }
 
 const input = spawn('powershell', ['-NoProfile', '-File', join(here, 'input.ps1')], { stdio: ['pipe', 'pipe', 'inherit'] })
@@ -75,7 +75,7 @@ const target = () => readFileSync(targetFile, 'utf8')
 let app = launch()
 let targetApp
 try {
-  let { browser, main, popup } = await attach()
+  let { browser, main } = await attach()
   const row = (page, text) => page.getByRole('list', { name: 'Clipboard history' }).getByRole('button', { name: text })
   const titles = (page) => page.getByRole('list', { name: 'Clipboard history' }).getByRole('button').locator('span').allTextContents()
   const copy = async (text, title = text) => {
@@ -128,7 +128,6 @@ try {
   step('the popup opened on the newest clip after an older one was picked')
   assert.equal(await pasteWith(['alt', 'two']), 'clip-four')
   step('Alt+2 quick paste')
-  await popup.screenshot({ path: join(shots, 'popup.png') })
 
   await main.getByRole('button', { name: 'clip-two' }).click()
   await main.getByRole('button', { name: 'Keep', exact: true }).click()
@@ -148,17 +147,19 @@ try {
   step('a password was masked and cleared')
   await main.screenshot({ path: join(shots, 'main.png') })
 
+  await main.evaluate(() => window.__TAURI__.core.invoke('dismiss'))
+  await until('window hides', () => !visible('ClipSync'))
   const second = launch()
   const [code] = await once(second, 'exit')
   assert.equal(code, 0)
-  assert.ok(visible('ClipSync'))
+  await until('window shows again', () => visible('ClipSync'))
   step('opening it twice showed the running app')
 
   await browser.close()
   app.kill()
   await sleep(1500)
   app = launch('--hidden')
-  ;({ browser, main, popup } = await attach())
+  ;({ browser, main } = await attach())
   await until('history after restart', async () => (await titles(main)).includes('clip-two'))
   assert.ok(!visible('ClipSync'))
   step('history survived a restart, and starting at login stayed in the tray')
