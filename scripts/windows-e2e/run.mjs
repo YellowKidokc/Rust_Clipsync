@@ -101,15 +101,16 @@ try {
   await row(main, /.*/).first().or(main.getByText('Copy something to start your history.')).waitFor()
   step('created a vault with the key in Windows Credential Manager')
 
-  const run = powershell("(Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run').PSObject.Properties | ? Value -like '*clipsync*' | % Value")
+  // Machine-wide when running as administrator, as CI does. Otherwise only for this user.
+  const run = powershell("'HKCU:','HKLM:' | % { Get-ItemProperty ($_ + '\\Software\\Microsoft\\Windows\\CurrentVersion\\Run') -ErrorAction SilentlyContinue } | % { $_.PSObject.Properties | ? Value -like '*clipsync.exe*' | % Value }")
   assert.match(run, /--hidden/)
   step('registered to start with Windows')
 
   for (const text of ['clip-one', 'clip-two', 'clip-three']) await copy(text)
   powershell("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; [Windows.Forms.Clipboard]::SetImage((New-Object Drawing.Bitmap 64,48))")
   await until('capture an image', async () => (await titles(main))[0].startsWith('Image 64'))
-  powershell(`Set-Clipboard -Path '${join(here, 'run.mjs')}'`)
-  await until('capture a file', async () => (await titles(main))[0] === 'run.mjs')
+  powershell(`Set-Clipboard -Path '${join(here, 'target.ps1')}'`)
+  await until('capture a file', async () => (await titles(main))[0] === 'target.ps1')
   step('captured text, an image and a file')
 
   await copy('clip-one')
