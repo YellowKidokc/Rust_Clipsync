@@ -12,6 +12,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "ClipSync",
         "width": 1060,
         "height": 720,
@@ -19,6 +20,7 @@
       },
       {
         "label": "popup",
+        "create": false,
         "title": "ClipSync Quick Search",
         "url": "index.html?popup",
         "width": 660,
@@ -31,6 +33,7 @@
       },
       {
         "label": "clipboard",
+        "create": false,
         "title": "POF 2828 — Clipboard",
         "url": "clipboard3.html",
         "width": 420,

@@ -23,7 +23,7 @@ use std::{
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
-    AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent,
+    AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -515,6 +515,12 @@ fn setup(app: &mut tauri::App) -> Result<()> {
         sync,
         _lock: lock,
     });
+
+    // Tauri would create these before this function runs, and a page could then ask for
+    // state that does not exist yet and never recover.
+    for config in &app.config().app.windows {
+        WebviewWindowBuilder::from_config(app.handle(), config)?.build()?;
+    }
 
     let open = MenuItem::with_id(app, "open", "Open ClipSync", true, None::<&str>)?;
     let ask = MenuItem::with_id(app, "ask", "Ask AI  (Ctrl+Shift+Space)", true, None::<&str>)?;
