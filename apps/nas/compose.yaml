@@ -27,3 +27,41 @@ services:
       options:
         max-size: 10m
         max-file: "3"
+
+  # Password-protected archive page + AI chat. LAN only: do not port-forward it on your router.
+  web:
+    build:
+      context: ../..
+      dockerfile: apps/nas/Dockerfile
+    command: ["serve"]
+    user: "${CLIPSYNC_NAS_UID:-10001}:${CLIPSYNC_NAS_GID:-10001}"
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${CLIPSYNC_WEB_BIND:-0.0.0.0}:${CLIPSYNC_WEB_PORT:-8686}:8686"
+    environment:
+      CLIPSYNC_RELAY_ORIGIN: "${CLIPSYNC_RELAY_ORIGIN:?Set the HTTPS relay origin}"
+      CLIPSYNC_DATABASE_URL_FILE: /run/clipsync/database-url
+      CLIPSYNC_SYNC_KEY_FILE: /run/clipsync/sync-key
+      CLIPSYNC_WEB_PASSWORD_FILE: /run/clipsync/web-password
+      CLIPSYNC_AI_KEY_FILE: /run/clipsync/ai-key
+      CLIPSYNC_AI_BASE: "${CLIPSYNC_AI_BASE:-https://api.deepseek.com}"
+      CLIPSYNC_AI_MODEL: "${CLIPSYNC_AI_MODEL:-deepseek-chat}"
+      CLIPSYNC_ALLOW_PLAINTEXT_DB: "${CLIPSYNC_ALLOW_PLAINTEXT_DB:-0}"
+    volumes:
+      - type: bind
+        source: "${CLIPSYNC_NAS_SECRETS:?Set the Synology path holding the credential files}"
+        target: /run/clipsync
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      - archive
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
