@@ -1,3 +1,4 @@
+pub mod boards;
 mod query;
 pub mod secret;
 pub mod sync;
@@ -124,6 +125,7 @@ pub struct Store {
     db: Connection,
     index: Connection,
     key: Key,
+    boards: Vec<boards::Board>,
 }
 
 impl Store {
@@ -136,6 +138,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS ocr (id TEXT PRIMARY KEY, body BLOB NOT NULL);",
         )?;
         db.execute_batch(sync::SCHEMA)?;
+        db.execute_batch(boards::SCHEMA)?;
         let index = Connection::open_in_memory()?;
         index.execute_batch(
             "PRAGMA temp_store=MEMORY;
@@ -145,7 +148,13 @@ impl Store {
             CREATE INDEX items_hash ON items(hash);
             CREATE TABLE ocr (id TEXT PRIMARY KEY, text TEXT NOT NULL);",
         )?;
-        let mut store = Self { db, index, key };
+        let mut store = Self {
+            db,
+            index,
+            key,
+            boards: vec![],
+        };
+        store.load_boards()?;
         // Before the clips, because indexing a clip looks up its picture text.
         let mut query = store.db.prepare("SELECT id, body FROM ocr")?;
         let mut rows = query.query([])?;
@@ -509,7 +518,7 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         drop(stmt);
         for id in ids {
-            if !sync::tracked(&self.db, &id)? {
+            if !self.on_a_board(&id) && !sync::tracked(&self.db, &id)? {
                 self.delete(&id)?;
             }
         }

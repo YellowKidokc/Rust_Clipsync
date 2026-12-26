@@ -1,4 +1,4 @@
-# Reads one command per line: "click X Y" or "keys VK VK ..." (hex virtual keys pressed together).
+# Reads one command per line: "click X Y" "drag X Y X2 Y2" or "keys VK VK ..." (hex virtual keys pressed together).
 Add-Type -Namespace E2E -Name Native -MemberDefinition @'
 [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
 [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type);
@@ -17,6 +17,18 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
   if ($parts[0] -eq 'click') {
     [void][E2E.Native]::SetCursorPos([int]$parts[1], [int]$parts[2])
     [E2E.Native]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    [E2E.Native]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+  } elseif ($parts[0] -eq 'drag') {
+    $x, $y, $x2, $y2 = $parts[1..4] | ForEach-Object { [int]$_ }
+    [void][E2E.Native]::SetCursorPos($x, $y)
+    Start-Sleep -Milliseconds 100
+    [E2E.Native]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    foreach ($step in 1..20) {
+      Start-Sleep -Milliseconds 30
+      [void][E2E.Native]::SetCursorPos($x + ($x2 - $x) * $step / 20, $y + ($y2 - $y) * $step / 20)
+      [E2E.Native]::mouse_event(1, 0, 0, 0, [UIntPtr]::Zero)
+    }
+    Start-Sleep -Milliseconds 300
     [E2E.Native]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
   } else {
     $keys = $parts[1..($parts.Length - 1)] | ForEach-Object { [Convert]::ToByte($_, 16) }

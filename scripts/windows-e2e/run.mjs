@@ -184,6 +184,43 @@ try {
   await main.getByRole('button', { name: 'All clips' }).click()
   step('saved a file back to disk and found it by tag')
 
+  // Real mouse drags, because Windows can swallow them before the page sees them.
+  const corner = () => {
+    const at = powershell(`Add-Type -Namespace W -Name P -MemberDefinition '[DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c,string t); [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, int[] p); [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr a,int x,int y,int w,int t,uint f); [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'; [void][W.P]::SetProcessDPIAware(); $h=[W.P]::FindWindow([NullString]::Value,'ClipSync'); [void][W.P]::SetWindowPos($h,[IntPtr](-1),0,0,0,0,0x41); $p=[int[]](0,0); [void][W.P]::ClientToScreen($h,$p); $p -join ' '`)
+    return at.split(' ').map(Number)
+  }
+  const drag = async (from, to) => {
+    const [x, y] = corner()
+    const scale = await main.evaluate(() => window.devicePixelRatio)
+    const middle = async (locator) => {
+      const box = await locator.boundingBox()
+      return [x + (box.x + box.width / 2) * scale, y + (box.y + box.height / 2) * scale].map(Math.round)
+    }
+    await send(`drag ${[...await middle(from), ...await middle(to)].join(' ')}`)
+  }
+  const list = (name) => main.getByRole('list', { name, exact: true })
+  const cards = (name) => list(name).locator('button[title="Copy"]').allInnerTexts()
+  await main.getByRole('button', { name: 'New board' }).click()
+  await main.getByLabel('Board name').fill('Recipes')
+  await main.getByLabel('Board name').press('Enter')
+  await main.getByRole('button', { name: 'Add list' }).click()
+  await main.getByLabel('List name').fill('Tried')
+  await main.getByLabel('List name').press('Enter')
+  await list('Tried').waitFor()
+  await drag(row(main, 'clip-three'), list('Clips'))
+  await until('drag a clip onto a board', async () => (await cards('Clips')).join() === 'clip-three')
+  await drag(row(main, 'clip-four'), list('Clips').getByText('clip-three'))
+  await until('drop above another clip', async () => (await cards('Clips')).join() === 'clip-four,clip-three')
+  await drag(list('Clips').getByText('clip-three'), list('Tried'))
+  await until('move between lists', async () => (await cards('Clips')).join() === 'clip-four' && (await cards('Tried')).join() === 'clip-three')
+  await list('Tried').getByText('clip-three').click()
+  await until('copy from a board', () => clipboard() === 'clip-three')
+  await drag(row(main, 'clip-newest'), main.getByRole('button', { name: 'Recipes', exact: true }).first())
+  await until('drop on the sidebar', async () => (await cards('Clips')).join() === 'clip-four,clip-newest')
+  await main.screenshot({ path: join(shots, 'board.png') })
+  await main.getByRole('button', { name: 'All clips' }).click()
+  step('made a board and sorted clips onto it with the mouse')
+
   const link = 'https://claude.ai/code/session_01Dupnr5BmdeztzWouLBAydy'
   await copy(link)
   await sleep(32_000)
@@ -212,6 +249,8 @@ try {
   await until('minimized at login', () => minimized('ClipSync'))
   await sleep(1000)
   assert.ok(minimized('ClipSync'))
+  await main.getByRole('button', { name: 'Recipes', exact: true }).first().click()
+  await until('board after restart', async () => (await main.getByRole('list', { name: 'Tried' }).locator('button[title="Copy"]').allInnerTexts()).join() === 'clip-three')
   step('history survived a restart, and starting at login went to the taskbar')
   await browser.close()
 } catch (error) {

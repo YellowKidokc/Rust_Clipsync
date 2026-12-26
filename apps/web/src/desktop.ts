@@ -14,6 +14,18 @@ export interface Clip {
   is_secret: boolean
 }
 
+export interface BoardList { id: string; name: string; clips: string[] }
+export interface Board { id: string; name: string; lists: BoardList[] }
+export type BoardEdit =
+  | { type: 'addBoard'; name: string }
+  | { type: 'renameBoard'; board: string; name: string }
+  | { type: 'deleteBoard'; board: string }
+  | { type: 'addList'; board: string; name: string }
+  | { type: 'renameList'; list: string; name: string }
+  | { type: 'deleteList'; list: string }
+  | { type: 'place'; clips: string[]; list: string; before: string | null; from: string | null }
+  | { type: 'takeOff'; clip: string; list: string }
+
 export type Preview =
   | { kind: 'text' | 'image'; value: string }
   | { kind: 'file'; value: string[] }
@@ -72,6 +84,9 @@ export const desktop = {
   tags: () => invoke<[string, number][]>('tags'),
   imageText: (id: string) => invoke<string | null>('image_text', { id }),
   copyImageText: (id: string) => invoke<void>('copy_image_text', { id }),
+  boards: () => invoke<Board[]>('boards'),
+  boardClips: (id: string) => invoke<Clip[]>('board_clips', { id }),
+  editBoards: (edit: BoardEdit) => invoke<Board[]>('edit_boards', { edit }),
   saveOut: (id: string) => invoke<string>('save_out', { id }),
   combine: (ids: string[], separator: string) => invoke<void>('copy_combined', { ids, separator }),
   save: (settings: Settings) => invoke<void>('save_settings', { settings }),

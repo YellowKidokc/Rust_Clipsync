@@ -1,6 +1,6 @@
 {
   "productName": "ClipSync",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "identifier": "com.clipsync.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -16,6 +16,7 @@
         "title": "ClipSync",
         "width": 1060,
         "height": 720,
+        "dragDropEnabled": false,
         "visible": false
       },
       {

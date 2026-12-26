@@ -10,7 +10,10 @@ mod sync;
 use anyhow::{anyhow, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use capture::ClipboardState;
-use clip_core::{Content, Item, Kind, Store};
+use clip_core::{
+    boards::{Board, Edit},
+    Content, Item, Kind, Store,
+};
 use fs2::FileExt;
 use image::{DynamicImage, ImageFormat, RgbaImage};
 use serde::{Deserialize, Serialize};
@@ -350,6 +353,26 @@ fn set_clip_note(app: AppHandle, id: String, note: String) -> Command<()> {
     })())?;
     let _ = app.emit("clips-changed", ());
     Ok(())
+}
+
+#[tauri::command]
+fn boards(state: State<'_, Desktop>) -> Command<Vec<Board>> {
+    result(with_store(&state, |store| store.boards()))
+}
+
+#[tauri::command]
+fn board_clips(state: State<'_, Desktop>, id: String) -> Command<Vec<Item>> {
+    result(with_store(&state, |store| store.board_items(&id)))
+}
+
+#[tauri::command]
+fn edit_boards(app: AppHandle, edit: Edit) -> Command<Vec<Board>> {
+    let boards = result(with_store(&app.state::<Desktop>(), |store| {
+        store.edit_boards(edit)?;
+        store.boards()
+    }))?;
+    let _ = app.emit("clips-changed", ());
+    Ok(boards)
 }
 
 /// Words found in a picture. None while it is still waiting to be read.
@@ -867,6 +890,9 @@ fn main() {
             set_clip_note,
             tags,
             save_out,
+            boards,
+            board_clips,
+            edit_boards,
             image_text,
             copy_image_text,
             copy_combined,

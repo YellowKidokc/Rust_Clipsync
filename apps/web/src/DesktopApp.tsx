@@ -2,14 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { Bot, CircleHelp, Clipboard, File, FileText, Image, Link, LockKeyhole, Pin, Search, Settings2, Tag } from 'lucide-react'
+import { Bot, CircleHelp, Clipboard, Columns3, File, FileText, Image, Link, LockKeyhole, Pin, Plus, Search, Settings2, Tag } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ThemeProvider } from '@/components/ThemeProvider'
 import { cn } from '@/lib/utils'
 import { desktop } from './desktop'
 import { Assistant } from './Assistant'
-import type { Clip, Preview, Provider, Settings, Status, SyncStatus } from './desktop'
+import { BoardView, DropArea, NameForm, startDrag } from './Boards'
+import type { Board, BoardEdit, Clip, Preview, Provider, Settings, Status, SyncStatus } from './desktop'
 
 const popup = new URLSearchParams(location.search).has('popup')
 const clipIcons = { text: FileText, image: Image, file: File }
@@ -330,7 +331,10 @@ function Details({ clip, act }: { clip: Clip; act: (action: string, run: () => P
 
 function DesktopContent() {
   const [status, setStatus] = useState<Status>()
-  const [view, setView] = useState<'history' | 'assistant' | 'settings'>('history')
+  const [view, setView] = useState<'history' | 'board' | 'assistant' | 'settings'>('history')
+  const [boards, setBoards] = useState<Board[]>([])
+  const [boardId, setBoardId] = useState('')
+  const [addingBoard, setAddingBoard] = useState(false)
   const [assistantFocus, setAssistantFocus] = useState(0)
   const [query, setQuery] = useState('')
   const [pinned, setPinned] = useState(false)
@@ -353,6 +357,7 @@ function DesktopContent() {
   const [deleting, setDeleting] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const active = clips.find((clip) => clip.id === selected) ?? clips[0]
+  const board = view === 'board' ? boards.find((item) => item.id === boardId) : undefined
   const chosen = picked.filter((id) => clips.some((clip) => clip.id === id))
 
   useEffect(() => {
@@ -372,6 +377,10 @@ function DesktopContent() {
         void desktop.dismiss().catch((reason) => setError(errorMessage(reason)))
       }
     }
+    // A file dropped from another program must not replace the page.
+    const ignoreDrop = (event: globalThis.DragEvent) => event.preventDefault()
+    window.addEventListener('dragover', ignoreDrop)
+    window.addEventListener('drop', ignoreDrop)
     if (popup) {
       window.addEventListener('keydown', dismissOnEscape)
       // Always open on the newest clip, not on whatever was picked last time.
@@ -391,6 +400,8 @@ function DesktopContent() {
     }
     return () => {
       mounted = false
+      window.removeEventListener('dragover', ignoreDrop)
+      window.removeEventListener('drop', ignoreDrop)
       if (popup) window.removeEventListener('keydown', dismissOnEscape)
       for (const listener of listeners) void listener.then((unlisten) => unlisten())
     }
@@ -402,6 +413,7 @@ function DesktopContent() {
     void desktop.search(search, pinned).then((items) => { if (!stale) setResults({ query: search, pinned, clips: items }) })
       .catch((reason) => { if (!stale) setError(errorMessage(reason)) })
     if (!popup) void desktop.tags().then((all) => { if (!stale) setTags(all.filter(([name]) => !internalTag(name))) }).catch(() => {})
+    if (!popup) void desktop.boards().then((all) => { if (!stale) setBoards(all) }).catch((reason) => { if (!stale) setError(errorMessage(reason)) })
     return () => { stale = true }
   }, [search, pinned, status?.ready, version])
 
@@ -443,6 +455,28 @@ function DesktopContent() {
     setSelected('')
     setPicked([])
     setConfirming(false)
+  }
+
+  function openBoard(id: string) {
+    show('')
+    setView('board')
+    setBoardId(id)
+  }
+
+  function editBoards(edit: BoardEdit) {
+    void act('board', async () => {
+      const next = await desktop.editBoards(edit)
+      setBoards(next)
+      if (edit.type === 'addBoard') openBoard(next[next.length - 1].id)
+      if (edit.type === 'deleteBoard') show('')
+      if (edit.type === 'place') setPicked([])
+    })
+  }
+
+  function addToBoard(target: Board, clips: string[]) {
+    if (!target.lists.length) { setError('Add a list to that board first'); return }
+    editBoards({ type: 'place', clips, list: target.lists[0].id, before: null, from: null })
+    setMessage(`Added to ${target.name}`)
   }
 
   function pick(id: string) {
@@ -541,6 +575,21 @@ function DesktopContent() {
               <Button key={label} className="justify-start" variant={view === 'history' && filter === value ? 'default' : 'ghost'}
                 onClick={() => show(value)}><Icon /> {label}</Button>
             ))}
+            <section aria-label="Your boards" className="mt-3 flex min-h-20 flex-col overflow-auto">
+              <div className="flex items-center justify-between pb-1 pl-3">
+                <h2 className="text-xs font-medium text-muted-foreground">Boards</h2>
+                <Button size="sm" variant="ghost" className="h-6" aria-label="New board" onClick={() => setAddingBoard(true)}><Plus /></Button>
+              </div>
+              {addingBoard && <NameForm label="Board name" onCancel={() => setAddingBoard(false)}
+                onSave={(name) => { setAddingBoard(false); editBoards({ type: 'addBoard', name }) }} />}
+              {!boards.length && !addingBoard && <p className="px-3 text-xs text-muted-foreground">Make one to sort your clips.</p>}
+              {boards.map((item) => (
+                <DropArea key={item.id} className="shrink-0 rounded-md" onDropClips={({ clips: dropped }) => addToBoard(item, dropped)}>
+                  <Button size="sm" className="w-full justify-start" variant={board?.id === item.id ? 'default' : 'ghost'}
+                    onClick={() => openBoard(item.id)}><Columns3 /> <span className="flex-1 truncate text-left">{item.name}</span></Button>
+                </DropArea>
+              ))}
+            </section>
             {tags.length > 0 && <section aria-label="Your tags" className="mt-3 flex min-h-0 flex-col overflow-auto">
               <h2 className="px-3 pb-1 text-xs font-medium text-muted-foreground">Tags</h2>
               {tags.map(([name, count]) => {
@@ -559,7 +608,7 @@ function DesktopContent() {
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         {(!popup || status.captureError || error) && (
           <header className="flex min-h-10 flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
-            {!popup && <h1 className="font-semibold">{view === 'history' ? 'Clipboard history' : view === 'assistant' ? 'Assistant' : 'Settings'}</h1>}
+            {!popup && <h1 className="font-semibold">{view === 'history' || view === 'board' ? (board ? 'Board' : 'Clipboard history') : view === 'assistant' ? 'Assistant' : 'Settings'}</h1>}
             {error || status.captureError ? <p role="alert" className="text-sm text-red-400">{error || status.captureError}</p> : (
               <span role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
                 <i aria-hidden="true" className={cn('size-2 rounded-full', status.settings.paused ? 'bg-amber-500' : 'bg-green-500')} />
@@ -614,8 +663,8 @@ function DesktopContent() {
               }}>{confirming ? `Really delete ${chosen.length}?` : 'Delete all'}</Button>
               <Button size="sm" variant="ghost" onClick={() => { setPicked([]); setConfirming(false) }}>Clear</Button>
             </div>}
-            <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] overflow-hidden rounded-lg border">
-              <ul aria-label="Clipboard history" className="min-w-0 overflow-auto border-r bg-card p-2">
+            <div className="grid min-h-0 flex-1 overflow-hidden" style={{ gridTemplateColumns: board ? 'minmax(0,1fr) minmax(0,3fr)' : 'minmax(0,2fr) minmax(0,3fr)' }}>
+              <ul aria-label="Clipboard history" className="min-w-0 overflow-auto rounded-l-lg border bg-card p-2">
                 {clips.length === 0 && <li className="px-3 py-3 text-sm text-muted-foreground">{!current ? 'Searching…' : pinned && !query ? 'Keep a clip to pin it here.' : query ? 'No matching clips' : 'Copy something to start your history.'}</li>}
                 {clips.map((clip, index) => {
                   const Icon = clip.is_secret ? LockKeyhole : clipIcons[clip.kind]
@@ -623,7 +672,8 @@ function DesktopContent() {
                     <li key={clip.id} id={clip.id} className="flex items-center">
                       {!popup && <input type="checkbox" aria-label={`Select ${clip.title}`} className="ml-1 shrink-0"
                         checked={chosen.includes(clip.id)} onChange={() => pick(clip.id)} />}
-                      <button type="button" aria-pressed={clip.id === activeId} onClick={(event) => { setSelected(clip.id); if (!popup && event.ctrlKey) pick(clip.id) }}
+                      <button type="button" draggable={!popup} aria-pressed={clip.id === activeId}
+                        onDragStart={(event) => startDrag(event, chosen.includes(clip.id) ? chosen : [clip.id])} onClick={(event) => { setSelected(clip.id); if (!popup && event.ctrlKey) pick(clip.id) }}
                         onKeyDown={(event) => {
                           if (popup && event.key === 'Enter') {
                             event.preventDefault()
@@ -631,7 +681,7 @@ function DesktopContent() {
                           }
                         }}
                         onDoubleClick={() => { if (popup && !busy) copy(clip) }}
-                        className={cn('flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent', clip.id === activeId && 'bg-accent')}>
+                        className={cn('flex w-full min-w-0 select-none items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent', clip.id === activeId && 'bg-accent')}>
                         <Icon aria-hidden="true" className="shrink-0 text-muted-foreground" size={16} />
                         <span className="flex-1 truncate">{clip.title}</span>
                         {clip.kept && <Pin aria-label="Kept" className="shrink-0" size={13} />}
@@ -641,7 +691,9 @@ function DesktopContent() {
                   )
                 })}
               </ul>
-              <section aria-label="Clip preview" className="flex min-h-0 min-w-0 flex-col bg-card">
+              {board ? <div className="flex min-h-0 min-w-0 pl-3"><BoardView key={board.id} board={board} version={version} edit={editBoards}
+                copy={(clip) => void act('copy', async () => { await desktop.copy(clip.id, false); setMessage('Copied') })} /></div> : (
+              <section aria-label="Clip preview" className="flex min-h-0 min-w-0 flex-col rounded-r-lg border-y border-r bg-card">
                 <div className="min-h-0 flex-1 overflow-auto p-3">
                   {active && !popup && <p className="mb-2 text-xs text-muted-foreground">
                     {new Date(active.created_at).toLocaleString()}{active.source_app ? ` · ${active.source_app}` : ''}
@@ -664,6 +716,13 @@ function DesktopContent() {
                         <Button size="sm" variant="ghost" onClick={() => setDeleting('')}>Cancel</Button>
                       </>
                     ) : <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => setDeleting(active.id)}>Delete</Button>}
+                    {!popup && boards.length > 0 && (
+                      <select aria-label="Add to board" value="" className="h-8 rounded-md border bg-background px-2 text-sm"
+                        onChange={(event) => addToBoard(boards.find((item) => item.id === event.target.value)!, [active.id])}>
+                        <option value="" disabled>Add to board…</option>
+                        {boards.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                      </select>
+                    )}
                     {!active.is_secret && !popup && <Button size="sm" variant="ghost" disabled={!!busy}
                       onClick={() => void act('save', async () => setMessage(`Saved in ${await desktop.saveOut(active.id)}`))}>Save to disk</Button>}
                     {!active.is_secret && active.kind === 'text' && !popup && (
@@ -676,9 +735,9 @@ function DesktopContent() {
                     )}
                   </div>
                 )}
-              </section>
+              </section>)}
             </div>
-            <p className="text-xs text-muted-foreground">{popup ? '↑ ↓ Navigate · Enter Paste · Alt+1–5 Quick paste · Alt+P Pinned · Esc Close' : 'Ctrl+Shift+V quick search · Ctrl+Alt+K keep what you just copied · Tick clips to combine them'}</p>
+            <p className="text-xs text-muted-foreground">{popup ? '↑ ↓ Navigate · Enter Paste · Alt+1–5 Quick paste · Alt+P Pinned · Esc Close' : board ? 'Drag clips from the left onto a list · Click a card to copy it' : 'Ctrl+Shift+V quick search · Ctrl+Alt+K keep what you just copied · Tick clips to combine them'}</p>
           </div>
         )}
       </main>
