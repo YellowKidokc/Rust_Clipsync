@@ -1,6 +1,6 @@
 {
   "productName": "ClipSync",
-  "version": "0.1.0",
+  "version": "0.4.0",
   "identifier": "com.clipsync.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -10,10 +10,49 @@
   },
   "app": {
     "windows": [
-      { "label": "main", "title": "ClipSync", "width": 1060, "height": 720 },
-      { "label": "popup", "title": "ClipSync Quick Search", "url": "index.html?popup", "width": 660, "height": 435, "center": true, "visible": false, "alwaysOnTop": true, "skipTaskbar": true, "decorations": false }
+      {
+        "label": "main",
+        "create": false,
+        "title": "ClipSync",
+        "width": 1060,
+        "height": 720,
+        "dragDropEnabled": false,
+        "visible": false
+      },
+      {
+        "label": "popup",
+        "create": false,
+        "title": "ClipSync Quick Search",
+        "url": "index.html?popup",
+        "width": 660,
+        "height": 435,
+        "center": true,
+        "visible": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "decorations": false
+      },
+      {
+        "label": "clipboard",
+        "create": false,
+        "title": "POF 2828 — Clipboard",
+        "url": "clipboard3.html",
+        "width": 420,
+        "height": 800,
+        "visible": false
+      }
     ],
-    "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'" }
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost https://clip.dlowehomelab.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'"
+    },
+    "withGlobalTauri": true
   },
-  "bundle": { "active": true, "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"] }
+  "bundle": {
+    "active": true,
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico",
+      "icons/icon.icns"
+    ]
+  }
 }

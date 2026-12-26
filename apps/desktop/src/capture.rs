@@ -298,6 +298,19 @@ impl ClipboardHandler for Notify {
     }
 }
 
+/// Wait until the clipboard has been quiet for a moment. Many programs copy in several steps,
+/// and opening the clipboard between them makes their copy fail.
+fn settle(receiver: &mpsc::Receiver<Option<String>>, mut source: Option<String>) -> Option<String> {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < deadline {
+        match receiver.recv_timeout(Duration::from_millis(120)) {
+            Ok(next) => source = next,
+            Err(_) => break,
+        }
+    }
+    source
+}
+
 pub fn start(app: &AppHandle) -> Result<()> {
     let (sender, receiver) = mpsc::channel();
     let mut watcher = ClipboardWatcherContext::new_with_interval(Duration::from_millis(75))
@@ -315,6 +328,7 @@ pub fn start(app: &AppHandle) -> Result<()> {
         };
         match receiver.recv_timeout(Duration::from_millis(250)) {
             Ok(source) => {
+                let source = settle(&receiver, source);
                 if let Err(error) = ingest(&app, source) {
                     report(&app, &error);
                 }
@@ -338,7 +352,10 @@ fn report(app: &AppHandle, error: &anyhow::Error) {
 fn ingest(app: &AppHandle, source: Option<String>) -> Result<()> {
     let state = app.state::<Desktop>();
     let settings = state.settings.lock().unwrap().clone();
-    if settings.paused || state.store.lock().unwrap().is_none() {
+    if settings.paused
+        || source.as_deref().is_some_and(|app| settings.blocks(app))
+        || state.store.lock().unwrap().is_none()
+    {
         return Ok(());
     }
     let mut clipboard = state.clipboard.lock().unwrap();
@@ -387,7 +404,7 @@ fn ingest(app: &AppHandle, source: Option<String>) -> Result<()> {
     }
     drop(clipboard);
     if let Some(store) = state.store.lock().unwrap().as_mut() {
-        store.add(content, source, secret)?;
+        store.capture(content, source, secret)?;
         let _ = app.emit("clips-changed", ());
     }
     Ok(())
@@ -406,4 +423,23 @@ pub fn send_paste() -> Result<()> {
     paste?;
     release?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_made_in_steps_is_read_once_after_the_last_step() {
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            for app in ["first", "last"] {
+                std::thread::sleep(Duration::from_millis(20));
+                sender.send(Some(app.to_owned())).unwrap();
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        });
+        assert_eq!(settle(&receiver, None).as_deref(), Some("last"));
+        assert!(receiver.try_recv().is_err());
+    }
 }

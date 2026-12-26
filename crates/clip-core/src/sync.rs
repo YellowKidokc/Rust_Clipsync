@@ -327,6 +327,8 @@ impl Store {
                 let changed = tracked(&disk, &id)?;
                 if changed {
                     disk.execute("DELETE FROM clips WHERE id=?", [&id])?;
+                    disk.execute("DELETE FROM recent WHERE id=?", [&id])?;
+                    disk.execute("DELETE FROM ocr WHERE id=?", [&id])?;
                     Self::unindex(&memory, &id)?;
                 }
                 write_versions(&disk, &id, &Versions::default(), true)?;
@@ -497,5 +499,142 @@ mod tests {
         })();
         let _ = std::fs::remove_file(path);
         outcome
+    }
+}
+
+/// Pins the bincode layout the phone app (apps/mobile/src/format.ts) reimplements.
+/// If this test changes, update the mobile codec and apps/mobile/test/fixture.json together.
+#[cfg(test)]
+mod wire_format {
+    use super::*;
+    use crate::{Content, Item, Kind};
+
+    pub(crate) fn fixture() -> Vec<(Message, &'static str)> {
+        let clip = Clip {
+            item: Item {
+                id: "01JF0000000000000000000000".into(),
+                kind: Kind::Text,
+                source_app: Some("app".into()),
+                created_at: 1_700_000_000_000,
+                kept: true,
+                title: "hi".into(),
+                tags: vec!["a".into(), "bc".into()],
+                note: "n".into(),
+                is_secret: false,
+            },
+            content: Content::Text("héllo".into()),
+        };
+        let image = Clip {
+            item: Item {
+                id: "01JF0000000000000000000001".into(),
+                kind: Kind::Image,
+                source_app: None,
+                created_at: 5,
+                kept: false,
+                title: String::new(),
+                tags: vec![],
+                note: String::new(),
+                is_secret: false,
+            },
+            content: Content::Image {
+                width: 1,
+                height: 1,
+                rgba: vec![1, 2, 3, 4],
+            },
+        };
+        let stamp = Stamp(2, "01JF0000000000000000000002".into());
+        vec![
+            (
+                Message {
+                    clock: 3,
+                    change: Change::Save(
+                        Box::new(clip),
+                        Versions {
+                            kept: stamp.clone(),
+                            tags: Stamp::default(),
+                            note: stamp,
+                        },
+                    ),
+                },
+                "save_text",
+            ),
+            (
+                Message {
+                    clock: 4,
+                    change: Change::Save(Box::new(image), Versions::default()),
+                },
+                "save_image",
+            ),
+            (
+                Message {
+                    clock: 9,
+                    change: Change::Delete("01JF0000000000000000000001".into()),
+                },
+                "delete",
+            ),
+        ]
+    }
+
+    #[test]
+    fn matches_mobile_fixture() {
+        let expected: serde_json::Value =
+            serde_json::from_str(include_str!("../../../apps/mobile/test/fixture.json")).unwrap();
+        for (message, name) in fixture() {
+            let bytes = codecs().serialize(&message).unwrap();
+            assert_eq!(
+                hex_string(&bytes),
+                expected[name].as_str().unwrap(),
+                "{name} layout changed"
+            );
+        }
+    }
+
+    #[test]
+    fn opens_envelope_sealed_by_phone() {
+        let fx: serde_json::Value =
+            serde_json::from_str(include_str!("../../../apps/mobile/test/fixture.json")).unwrap();
+        let e = &fx["phone_envelope"];
+        let unhex = |v: &serde_json::Value| -> Vec<u8> {
+            let s = v.as_str().unwrap();
+            (0..s.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+                .collect()
+        };
+        let mut key: Key = Zeroizing::new([0; 32]);
+        key.copy_from_slice(&unhex(&e["key"]));
+        let body = unhex(&e["body"]);
+        let event = Event {
+            seq: 1,
+            device: e["device"].as_str().unwrap().into(),
+            op: e["op"].as_str().unwrap().into(),
+            size: body.len(),
+        };
+        match open_archive_event(&key, e["account"].as_str().unwrap(), &event, &body).unwrap() {
+            ArchiveEvent::Snapshot(clip) => {
+                assert_eq!(clip.content, crate::Content::Text("from phone".into()));
+                assert_eq!(clip.item.source_app.as_deref(), Some("phone"));
+            }
+            ArchiveEvent::Delete(_) => panic!("expected snapshot"),
+        }
+    }
+
+    fn hex_string(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    #[test]
+    #[ignore]
+    fn print_fixture() {
+        let map: serde_json::Map<_, _> = fixture()
+            .into_iter()
+            .map(|(m, name)| {
+                (
+                    name.to_string(),
+                    hex_string(&codecs().serialize(&m).unwrap()).into(),
+                )
+            })
+            .collect();
+        println!("FIXTURE{}", serde_json::Value::Object(map));
     }
 }

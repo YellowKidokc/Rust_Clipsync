@@ -31,6 +31,42 @@ jobs:
       - run: cargo clippy --locked -- -D warnings
       - run: npm run tauri -- build --debug --no-bundle -- --locked
 
+  windows-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: npm run tauri -- build --bundles nsis -- --locked
+      - name: Install it
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          Get-ChildItem "$env:LOCALAPPDATA/ClipSync"
+      - name: Test the installed app
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          npm install --no-save --no-audit --no-fund playwright-core@1.56.1
+          node scripts/windows-e2e/run.mjs "$env:LOCALAPPDATA/ClipSync/clipsync.exe"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-e2e-screenshots
+          path: e2e-screenshots
+          if-no-files-found: ignore
+      # Uploaded only when the test above passed.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClipSync-windows-installer
+          path: target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+
   relay:
     runs-on: ubuntu-24.04
     defaults:
@@ -46,3 +82,6 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+      - name: Phone app format matches Rust
+        working-directory: .
+        run: npm ci && npm run mobile:test && npm run mobile:build

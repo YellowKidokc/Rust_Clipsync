@@ -1,5 +1,13 @@
 {
   "identifier": "desktop-windows",
-  "windows": ["main", "popup"],
-  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+  "windows": [
+    "main",
+    "popup",
+    "clipboard"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-set-always-on-top"
+  ]
 }
